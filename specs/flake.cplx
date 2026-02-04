@@ -1,0 +1,25 @@
+```cplx id=test.txxt kind=literal target=test.txt
+Write a short poem
+```
+
+```cplx id=flake.body kind=prompt target=flake.nix
+Generate a Nix flake for the "Complix Next" Rust CLI project.
+
+Requirements:
+- Return ONLY valid Nix code (no markdown fences, no explanations).
+- Provide a devShell that includes the required Rust build inputs:
+  rustc, cargo, rustfmt, clippy, rust-analyzer.
+- Use rustPlatform.buildRustPackage with cargoLock (lockFile = ./Cargo.lock).
+- Keep buildInputs empty unless a dependency is truly required.
+- Use valid Nix identifiers for let-bound values (avoid hyphens in variable names).
+- Keep flake-utils referenced consistently: use `outputs = { self, nixpkgs, flake-utils, ... }:`
+  and `flake-utils.lib.eachDefaultSystem` (do NOT use flake_utils).
+- Do NOT use `flake_utils` (underscore) anywhere; always use `flake-utils` (hyphen).
+- Do NOT alias or rename flake-utils; keep the input name as `flake-utils`.
+- Use `rust-analyzer` (hyphen) in devShell buildInputs.
+- Keep the structure stable and readable so generated diffs are reviewable.
+- Use nixpkgs (nixos-25.11) and flake-utils inputs (Note that it is NOT flake_utils).
+- Provide apps entries so `nix run .#complix` works (set apps.default and apps.complix).
+
+The output should be a complete flake.nix file using nixos-25.11.
+```
