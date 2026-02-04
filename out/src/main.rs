@@ -1,8 +1,9 @@
-//! A command-line interface for managing project builds and dependency visualizations.
+//! A command-line interface tool for managing project builds and dependency visualizations.
 //!
-//! This tool provides a suite of commands to execute build processes, generate
-//! dependency graphs, and retrieve version information. It is designed to be
-//! integrated into automated workflows and developer environments.
+//! This CLI provides a suite of tools to:
+//! * Execute project build pipelines.
+//! * Generate and inspect dependency graphs.
+//! * Retrieve version information for the tool and its components.
 
 use clap::{Parser, Subcommand, Args};
 use std::process;
@@ -12,38 +13,38 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-#[derive(Parser)]
-#[command(name = "complix", version, about = "A command-line interface for managing project builds and dependency visualizations.")]
+#[derive(clap::Parser)]
+#[command(name = "complix", version, about = "A command-line interface tool for managing project builds and dependency visualizations.")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Commands,
 }
 
-#[derive(Subcommand)]
+#[derive(clap::Subcommand)]
 pub enum Commands {
-    /// Execute the build process based on specifications.
+    /// Execute project build pipelines.
     Build(BuildOptions),
-    /// Generate a dependency graph of the project.
+    /// Generate and inspect dependency graphs.
     Graph(GraphOptions),
-    /// Display version information.
+    /// Retrieve version information for the tool and its components.
     Version(VersionOptions),
 }
 
-#[derive(Args)]
+#[derive(clap::Args)]
 pub struct BuildOptions {
     /// Directory containing build specifications.
     #[arg(long, default_value = "specs")]
-    pub specs_dir: PathBuf,
+    pub specs_dir: std::path::PathBuf,
 
-    /// Directory where build artifacts will be saved.
+    /// Directory for build output.
     #[arg(long, default_value = "./out")]
-    pub out_dir: PathBuf,
+    pub out_dir: std::path::PathBuf,
 
-    /// Directory for internal state and caching.
+    /// Directory for persistent storage.
     #[arg(long, default_value = ".complix")]
-    pub store_dir: PathBuf,
+    pub store_dir: std::path::PathBuf,
 
-    /// Enable verbose logging output.
+    /// Enable verbose logging.
     #[arg(short, long)]
     pub verbose: bool,
 
@@ -51,7 +52,7 @@ pub struct BuildOptions {
     #[arg(long, default_value = "gemini-3-flash-preview")]
     pub model: String,
 
-    /// Base URL for the API endpoint.
+    /// Base URL for the LLM API.
     #[arg(long, default_value = "https://litellm.bepis.lol")]
     pub api_base: String,
 
@@ -64,10 +65,10 @@ pub struct BuildOptions {
     pub max_tokens: u32,
 }
 
-#[derive(Args)]
+#[derive(clap::Args)]
 pub struct GraphOptions {
-    /// The output format for the graph (e.g., dot, svg).
-    #[arg(short, long)]
+    /// Output format for the graph (e.g., dot, mermaid).
+    #[arg(long)]
     pub format: Option<String>,
 
     /// Whether to include external dependencies in the graph.
@@ -75,27 +76,27 @@ pub struct GraphOptions {
     pub include_external: bool,
 }
 
-#[derive(Args)]
+#[derive(clap::Args)]
 pub struct VersionOptions {
-    /// Display detailed version and build information.
+    /// Show detailed version information.
     #[arg(long)]
     pub long: bool,
 }
 
 pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error>> {
     if !opts.specs_dir.exists() {
-        return Err(format!("Specs directory does not exist: {}", opts.specs_dir.display()).into());
+        return Err(format!("Specs directory does not exist: {:?}", opts.specs_dir).into());
     }
 
-    load_dotenv(&std::env::current_dir()?.join(".env"))?;
+    load_dotenv(&std::path::PathBuf::from(".env"))?;
     load_dotenv(&opts.specs_dir.join(".env"))?;
 
     let (specs_dir, out_dir, store_dir) = resolve_build_paths(opts);
     ensure_output_dirs(&out_dir, &store_dir)?;
 
-    let cplx_files = discover_cplx_files(&specs_dir)?;
+    let files = discover_cplx_files(&specs_dir)?;
     let mut all_chunks = Vec::new();
-    for file in &cplx_files {
+    for file in &files {
         all_chunks.extend(parse_cplx_file(file)?);
     }
     validate_unique_ids(&all_chunks)?;
@@ -113,10 +114,12 @@ pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error
     let mut outputs = collect_literal_outputs(&all_chunks);
     let cached_outputs = load_output_cache(&store_dir)?;
     for (id, val) in cached_outputs {
-        outputs.entry(id).or_insert(val);
+        if !outputs.contains_key(&id) {
+            outputs.insert(id, val);
+        }
     }
 
-    let (updated_outputs, prompts) = execute_prompt_chunks(
+    let (new_outputs, prompts) = execute_prompt_chunks(
         &all_chunks,
         &execution_order,
         &outputs,
@@ -125,7 +128,10 @@ pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error
         opts.temperature,
         opts.max_tokens,
     )?;
-    outputs.extend(updated_outputs);
+
+    for (id, val) in new_outputs {
+        outputs.insert(id, val);
+    }
 
     evaluate_stitch_chunks(&all_chunks, &mut outputs)?;
     save_output_cache(&store_dir, &outputs)?;
@@ -135,20 +141,22 @@ pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error
     let run_store = RunStore::new(&store_dir)?;
     write_run_store_outputs(&run_store, &outputs, &prompts)?;
 
-    let applied_chunks = apply_outputs_to_chunks(&all_chunks, &outputs);
-    let stitched_content = stitch_output_chunks(&applied_chunks)?;
-    run_store.write_rendered("build", &stitched_content)?;
+    let updated_chunks = apply_outputs_to_chunks(&all_chunks, &outputs);
+    let build_txt_content = stitch_output_chunks(&updated_chunks)?;
+    run_store.write_rendered("build", &build_txt_content)?;
 
     export_yaml_pipeline(&all_chunks, &out_dir, &store_dir)?;
 
-    println!("Build complete.");
-    println!("Specs: {} ({} files, {} chunks)", specs_dir.display(), cplx_files.len(), all_chunks.len());
-    println!("Output: {}", out_dir.display());
-    println!("Store: {}", store_dir.display());
-    println!("Changed chunks: {}", changed_ids.len());
-    println!("Target files written: {}", written_targets.len());
+    println!("Build Summary:");
+    println!("  Specs Dir: {:?}", specs_dir);
+    println!("  Out Dir:   {:?}", out_dir);
+    println!("  Store Dir: {:?}", store_dir);
+    println!("  Files:     {}", files.len());
+    println!("  Chunks:    {}", all_chunks.len());
+    println!("  Changed:   {}", changed_ids.len());
+    println!("  Targets:   {}", written_targets.len());
     for path in written_targets {
-        println!("  - {}", path.display());
+        println!("    - {:?}", path);
     }
 
     Ok(())
@@ -172,7 +180,7 @@ pub fn handle_version(opts: &VersionOptions) -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
-pub fn resolve_build_paths(opts: &BuildOptions) -> (PathBuf, PathBuf, PathBuf) {
+pub fn resolve_build_paths(opts: &BuildOptions) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
     (
         opts.specs_dir.clone(),
         opts.out_dir.clone(),
@@ -180,7 +188,7 @@ pub fn resolve_build_paths(opts: &BuildOptions) -> (PathBuf, PathBuf, PathBuf) {
     )
 }
 
-pub fn ensure_output_dirs(out_dir: &PathBuf, store_dir: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+pub fn ensure_output_dirs(out_dir: &std::path::PathBuf, store_dir: &std::path::PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     if !out_dir.exists() {
         std::fs::create_dir_all(out_dir)?;
     }
@@ -195,11 +203,11 @@ pub struct CplxChunk {
     pub id: String,
     pub kind: String,
     pub body: String,
-    pub source: PathBuf,
-    pub target: Option<PathBuf>,
+    pub source: std::path::PathBuf,
+    pub target: Option<std::path::PathBuf>,
 }
 
-pub fn discover_cplx_files(specs_dir: &PathBuf) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
+pub fn discover_cplx_files(specs_dir: &std::path::PathBuf) -> Result<Vec<std::path::PathBuf>, Box<dyn std::error::Error>> {
     let mut files = Vec::new();
     if specs_dir.is_dir() {
         for entry in std::fs::read_dir(specs_dir)? {
@@ -216,12 +224,12 @@ pub fn discover_cplx_files(specs_dir: &PathBuf) -> Result<Vec<PathBuf>, Box<dyn 
     Ok(files)
 }
 
-pub fn parse_cplx_file(path: &PathBuf) -> Result<Vec<CplxChunk>, Box<dyn std::error::Error>> {
+pub fn parse_cplx_file(path: &std::path::PathBuf) -> Result<Vec<CplxChunk>, Box<dyn std::error::Error>> {
     let contents = std::fs::read_to_string(path)?;
     parse_cplx_blocks(&contents, path)
 }
 
-pub fn parse_cplx_blocks(contents: &str, source: &PathBuf) -> Result<Vec<CplxChunk>, Box<dyn std::error::Error>> {
+pub fn parse_cplx_blocks(contents: &str, source: &std::path::PathBuf) -> Result<Vec<CplxChunk>, Box<dyn std::error::Error>> {
     let mut chunks = Vec::new();
     let lines: Vec<&str> = contents.lines().collect();
     let mut i = 0;
@@ -240,43 +248,33 @@ pub fn parse_cplx_blocks(contents: &str, source: &PathBuf) -> Result<Vec<CplxChu
                         match k {
                             "id" => id = Some(v.to_string()),
                             "kind" => kind = Some(v.to_string()),
-                            "target" => target = Some(PathBuf::from(v)),
+                            "target" => target = Some(std::path::PathBuf::from(v)),
                             _ => {}
                         }
                     }
                 }
 
-                let id = id.ok_or("Missing id in cplx block")?;
-                let kind = kind.ok_or("Missing kind in cplx block")?;
+                let id = id.ok_or("Missing id attribute in cplx block")?;
+                let kind = kind.ok_or("Missing kind attribute in cplx block")?;
 
                 let mut body = String::new();
                 i += 1;
-                let mut found_end = false;
-                while i < lines.len() {
-                    if lines[i].trim() == "```" {
-                        found_end = true;
-                        break;
-                    }
-                    if !body.is_empty() {
-                        body.push('\n');
-                    }
+                while i < lines.len() && !lines[i].trim().starts_with("```") {
                     body.push_str(lines[i]);
+                    body.push('\n');
                     i += 1;
-                }
-                if !found_end {
-                    return Err("Unclosed cplx block".into());
                 }
 
                 chunks.push(CplxChunk {
                     id,
                     kind,
-                    body,
+                    body: body.trim_end().to_string(),
                     source: source.clone(),
                     target,
                 });
             } else {
                 i += 1;
-                while i < lines.len() && lines[i].trim() != "```" {
+                while i < lines.len() && !lines[i].trim().starts_with("```") {
                     i += 1;
                 }
             }
@@ -321,24 +319,22 @@ pub fn parse_selectors(body: &str) -> Vec<SelectorRef> {
             let inner = body[absolute_open + 2..absolute_close - 2].trim();
             let raw = body[absolute_open..absolute_close].to_string();
 
-            let kind = if inner.starts_with("chunk:") {
+            if inner.starts_with("chunk:") {
                 let parts: Vec<&str> = inner.split(':').collect();
-                match parts.len() {
+                let kind = match parts.len() {
                     2 => Some(SelectorKind::ChunkOutput { id: parts[1].to_string() }),
                     3 if parts[2] == "input" => Some(SelectorKind::ChunkInput { id: parts[1].to_string() }),
                     _ => None,
-                }
-            } else {
-                None
-            };
+                };
 
-            if let Some(k) = kind {
-                selectors.push(SelectorRef {
-                    raw,
-                    kind: k,
-                    start: absolute_open,
-                    end: absolute_close,
-                });
+                if let Some(k) = kind {
+                    selectors.push(SelectorRef {
+                        raw,
+                        kind: k,
+                        start: absolute_open,
+                        end: absolute_close,
+                    });
+                }
             }
             start_idx = absolute_close;
         } else {
@@ -364,7 +360,7 @@ pub fn selector_dependencies(selectors: &[SelectorRef]) -> std::collections::Has
 }
 
 pub fn strip_selectors(body: &str) -> String {
-    let mut result = String::with_capacity(body.len());
+    let mut result = String::new();
     let mut last_end = 0;
     let selectors = parse_selectors(body);
 
@@ -384,13 +380,16 @@ pub struct ChunkGraph {
 
 pub fn build_chunk_graph(chunks: &[CplxChunk]) -> Result<ChunkGraph, Box<dyn std::error::Error>> {
     let mut nodes = std::collections::HashMap::new();
+    for chunk in chunks {
+        nodes.insert(chunk.id.clone(), chunk.clone());
+    }
+
     let mut deps = std::collections::HashMap::new();
     let mut reverse_deps = std::collections::HashMap::new();
 
-    for chunk in chunks {
-        nodes.insert(chunk.id.clone(), chunk.clone());
-        deps.insert(chunk.id.clone(), Vec::new());
-        reverse_deps.insert(chunk.id.clone(), Vec::new());
+    for id in nodes.keys() {
+        deps.insert(id.clone(), Vec::new());
+        reverse_deps.insert(id.clone(), Vec::new());
     }
 
     for chunk in chunks {
@@ -398,15 +397,12 @@ pub fn build_chunk_graph(chunks: &[CplxChunk]) -> Result<ChunkGraph, Box<dyn std
         let mut chunk_deps = selector_dependencies(&selectors)
             .into_iter()
             .collect::<Vec<String>>();
-        
+        chunk_deps.sort();
+
         for dep_id in &chunk_deps {
             if !nodes.contains_key(dep_id) {
                 return Err(format!("Chunk '{}' references non-existent chunk '{}'", chunk.id, dep_id).into());
             }
-        }
-        
-        chunk_deps.sort();
-        for dep_id in &chunk_deps {
             reverse_deps.get_mut(dep_id).unwrap().push(chunk.id.clone());
         }
         deps.insert(chunk.id.clone(), chunk_deps);
@@ -416,22 +412,27 @@ pub fn build_chunk_graph(chunks: &[CplxChunk]) -> Result<ChunkGraph, Box<dyn std
         list.sort();
     }
 
-    Ok(ChunkGraph { nodes, deps, reverse_deps })
+    Ok(ChunkGraph {
+        nodes,
+        deps,
+        reverse_deps,
+    })
 }
 
 pub fn topological_sort(graph: &ChunkGraph) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    let mut result = Vec::new();
     let mut indegree = std::collections::HashMap::new();
-    let mut queue = std::collections::BinaryHeap::new();
+    for (id, d) in &graph.deps {
+        indegree.insert(id.clone(), d.len());
+    }
 
-    for id in graph.nodes.keys() {
-        let count = graph.deps.get(id).map_or(0, |d| d.len());
-        indegree.insert(id.clone(), count);
+    let mut queue = std::collections::BinaryHeap::new();
+    for (id, &count) in &indegree {
         if count == 0 {
             queue.push(std::cmp::Reverse(id.clone()));
         }
     }
 
+    let mut result = Vec::new();
     while let Some(std::cmp::Reverse(u)) = queue.pop() {
         result.push(u.clone());
         if let Some(dependents) = graph.reverse_deps.get(&u) {
@@ -453,36 +454,40 @@ pub fn topological_sort(graph: &ChunkGraph) -> Result<Vec<String>, Box<dyn std::
 }
 
 pub fn topological_layers(graph: &ChunkGraph) -> Result<Vec<Vec<String>>, Box<dyn std::error::Error>> {
-    let mut layers = Vec::new();
     let mut indegree = std::collections::HashMap::new();
-    let mut current_layer = Vec::new();
-
-    for id in graph.nodes.keys() {
-        let count = graph.deps.get(id).map_or(0, |d| d.len());
-        indegree.insert(id.clone(), count);
-        if count == 0 {
-            current_layer.push(id.clone());
-        }
+    for (id, d) in &graph.deps {
+        indegree.insert(id.clone(), d.len());
     }
 
+    let mut layers = Vec::new();
     let mut processed_count = 0;
-    while !current_layer.is_empty() {
+
+    loop {
+        let mut current_layer = Vec::new();
+        for (id, &count) in &indegree {
+            if count == 0 {
+                current_layer.push(id.clone());
+            }
+        }
+
+        if current_layer.is_empty() {
+            break;
+        }
+
         current_layer.sort();
-        processed_count += current_layer.len();
-        let mut next_layer = Vec::new();
-        
-        for u in &current_layer {
-            if let Some(dependents) = graph.reverse_deps.get(u) {
+        for id in &current_layer {
+            indegree.remove(id);
+            if let Some(dependents) = graph.reverse_deps.get(id) {
                 for v in dependents {
-                    let count = indegree.get_mut(v).unwrap();
-                    *count -= 1;
-                    if *count == 0 {
-                        next_layer.push(v.clone());
+                    if let Some(count) = indegree.get_mut(v) {
+                        *count -= 1;
                     }
                 }
             }
         }
-        layers.push(std::mem::replace(&mut current_layer, next_layer));
+
+        processed_count += current_layer.size_hint().1.unwrap_or(current_layer.len());
+        layers.push(current_layer);
     }
 
     if processed_count != graph.nodes.len() {
@@ -496,11 +501,11 @@ pub fn downstream_of(changed: &std::collections::HashSet<String>, graph: &ChunkG
     let mut impacted = changed.clone();
     let mut stack: Vec<String> = changed.iter().cloned().collect();
 
-    while let Some(u) = stack.pop() {
-        if let Some(dependents) = graph.reverse_deps.get(&u) {
-            for v in dependents {
-                if impacted.insert(v.clone()) {
-                    stack.push(v.clone());
+    while let Some(id) = stack.pop() {
+        if let Some(dependents) = graph.reverse_deps.get(&id) {
+            for dep in dependents {
+                if impacted.insert(dep.clone()) {
+                    stack.push(dep.clone());
                 }
             }
         }
@@ -512,11 +517,11 @@ pub fn upstream_of(changed: &std::collections::HashSet<String>, graph: &ChunkGra
     let mut dependencies = changed.clone();
     let mut stack: Vec<String> = changed.iter().cloned().collect();
 
-    while let Some(u) = stack.pop() {
-        if let Some(deps) = graph.deps.get(&u) {
-            for v in deps {
-                if dependencies.insert(v.clone()) {
-                    stack.push(v.clone());
+    while let Some(id) = stack.pop() {
+        if let Some(parents) = graph.deps.get(&id) {
+            for parent in parents {
+                if dependencies.insert(parent.clone()) {
+                    stack.push(parent.clone());
                 }
             }
         }
@@ -541,12 +546,10 @@ pub fn assemble_prompt(
         return Err(format!("Chunk {} is not a prompt kind", chunk.id).into());
     }
 
+    debug_log(&format!("Assembling prompt for chunk: {}", chunk.id));
+
     let selectors = parse_selectors(&chunk.body);
-    debug_log(&format!(
-        "Assembling prompt for chunk: {}, selectors found: {}",
-        chunk.id,
-        selectors.len()
-    ));
+    debug_log(&format!("Found {} selectors in chunk {}", selectors.len(), chunk.id));
 
     let mut prompt_parts = Vec::new();
 
@@ -556,7 +559,7 @@ pub fn assemble_prompt(
                 if let Some(output) = outputs.get(id) {
                     prompt_parts.push(output.clone());
                 } else {
-                    debug_log(&format!("Missing output for id: {}", id));
+                    debug_log(&format!("Missing output for chunk id: {}", id));
                     return Err(format!("Missing output for chunk id: {}", id).into());
                 }
             }
@@ -574,31 +577,23 @@ pub fn assemble_prompt(
     let stripped_body = strip_selectors(&chunk.body);
     prompt_parts.push(stripped_body);
 
-    let mut final_prompt = String::new();
-    for (i, part) in prompt_parts.iter().enumerate() {
-        final_prompt.push_str(part.trim());
-        if i < prompt_parts.len() - 1 && !part.trim().is_empty() {
-            final_prompt.push_str("\n\n");
-        }
-    }
-
-    Ok(final_prompt)
+    let result = prompt_parts.join("\n\n").trim().to_string();
+    Ok(result)
 }
 
 pub fn collect_literal_outputs(chunks: &[CplxChunk]) -> std::collections::HashMap<String, String> {
-    let mut literal_map = std::collections::HashMap::new();
-    let mut literal_chunks: Vec<&CplxChunk> = chunks
+    let mut literals = std::collections::HashMap::new();
+    let mut sorted_chunks: Vec<&CplxChunk> = chunks
         .iter()
         .filter(|c| c.kind == "literal")
         .collect();
+    
+    sorted_chunks.sort_by(|a, b| a.id.cmp(&b.id));
 
-    literal_chunks.sort_by(|a, b| a.id.cmp(&b.id));
-
-    for chunk in literal_chunks {
-        literal_map.insert(chunk.id.clone(), chunk.body.clone());
+    for chunk in sorted_chunks {
+        literals.insert(chunk.id.clone(), chunk.body.clone());
     }
-
-    literal_map
+    literals
 }
 
 pub fn compute_impacted_execution_order(
@@ -612,9 +607,7 @@ pub fn compute_impacted_execution_order(
     let mut changed_ids = changed_chunk_ids(&current_hashes, &previous_hashes);
     save_chunk_hashes(store_dir, &current_hashes)?;
 
-    if !changed_ids.is_empty() {
-        debug_log(&format!("Detected changed chunks: {}", changed_ids.join(", ")));
-    }
+    debug_log(&format!("Changed IDs based on hashes: {:?}", changed_ids));
 
     let output_cache = load_output_cache(store_dir)?;
     let mut missing_output_ids = Vec::new();
@@ -627,7 +620,7 @@ pub fn compute_impacted_execution_order(
     }
 
     if !missing_output_ids.is_empty() {
-        debug_log(&format!("Chunks missing output cache: {}", missing_output_ids.join(", ")));
+        debug_log(&format!("IDs missing from output cache: {:?}", missing_output_ids));
         changed_ids.extend(missing_output_ids);
         changed_ids.sort();
         changed_ids.dedup();
@@ -635,19 +628,19 @@ pub fn compute_impacted_execution_order(
 
     let changed_set: std::collections::HashSet<String> = changed_ids.iter().cloned().collect();
     let downstream = downstream_of(&changed_set, graph);
-    let impacted_set = upstream_of(&downstream, graph);
+    let impacted = upstream_of(&downstream, graph);
 
-    let mut impacted_ids: Vec<String> = impacted_set.iter().cloned().collect();
-    impacted_ids.sort();
-    debug_log(&format!("Total impacted chunks: {}", impacted_ids.join(", ")));
+    let mut impacted_list: Vec<String> = impacted.iter().cloned().collect();
+    impacted_list.sort();
+    debug_log(&format!("Total impacted IDs (downstream + upstream deps): {:?}", impacted_list));
 
     let filtered_execution_order: Vec<String> = topo_order
         .iter()
-        .filter(|id| impacted_set.contains(*id))
+        .filter(|id| impacted.contains(*id))
         .cloned()
         .collect();
 
-    debug_log(&format!("Final execution order: {}", filtered_execution_order.join(", ")));
+    debug_log(&format!("Final execution order: {:?}", filtered_execution_order));
 
     Ok((filtered_execution_order, changed_ids))
 }
@@ -698,9 +691,9 @@ pub fn debug_log(message: &str) {
     }
 }
 
-pub fn load_dotenv(path: &std::path::PathBuf) -> std::result::Result<(), Box<dyn std::error::Error>> {
+pub fn load_dotenv(path: &std::path::PathBuf) -> std::result::Result<(), std::boxed::Box<dyn std::error::Error>> {
     if !path.exists() {
-        return Ok(());
+        return std::result::Result::Ok(());
     }
 
     let content = std::fs::read_to_string(path)?;
@@ -715,9 +708,9 @@ pub fn load_dotenv(path: &std::path::PathBuf) -> std::result::Result<(), Box<dyn
             entry = &entry[7..].trim_start();
         }
 
-        if let Some((key, value)) = entry.split_once('=') {
-            let key = key.trim();
-            let mut value = value.trim();
+        if let Some(pos) = entry.find('=') {
+            let key = entry[..pos].trim();
+            let mut value = entry[pos + 1..].trim();
 
             if (value.starts_with('"') && value.ends_with('"')) || (value.starts_with('\'') && value.ends_with('\'')) {
                 if value.len() >= 2 {
@@ -725,28 +718,35 @@ pub fn load_dotenv(path: &std::path::PathBuf) -> std::result::Result<(), Box<dyn
                 }
             }
 
-            if !key.is_empty() && std::env::var_os(key).is_none() {
+            if std::env::var(key).is_err() {
                 std::env::set_var(key, value);
             }
         }
     }
 
-    Ok(())
+    std::result::Result::Ok(())
 }
 
-pub fn load_output_cache(store_dir: &std::path::PathBuf) -> Result<std::collections::HashMap<String, String>, Box<dyn std::error::Error>> {
+pub fn load_output_cache(
+    store_dir: &std::path::PathBuf,
+) -> Result<std::collections::HashMap<String, String>, Box<dyn std::error::Error>> {
     let cache_path = store_dir.join("outputs.json");
     if !cache_path.exists() {
         return Ok(std::collections::HashMap::new());
     }
     let file = std::fs::File::open(cache_path)?;
     let reader = std::io::BufReader::new(file);
-    let cache = serde_json::from_reader(reader)?;
-    Ok(cache)
+    let outputs = serde_json::from_reader(reader)?;
+    Ok(outputs)
 }
 
-pub fn save_output_cache(store_dir: &std::path::PathBuf, outputs: &std::collections::HashMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
-    std::fs::create_dir_all(store_dir)?;
+pub fn save_output_cache(
+    store_dir: &std::path::PathBuf,
+    outputs: &std::collections::HashMap<String, String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !store_dir.exists() {
+        std::fs::create_dir_all(store_dir)?;
+    }
     let cache_path = store_dir.join("outputs.json");
     let file = std::fs::File::create(cache_path)?;
     let writer = std::io::BufWriter::new(file);
@@ -758,6 +758,9 @@ pub fn evaluate_stitch_chunks(
     chunks: &[CplxChunk],
     outputs: &mut std::collections::HashMap<String, String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let chunk_map: std::collections::HashMap<String, &CplxChunk> =
+        chunks.iter().map(|c| (c.id.clone(), c)).collect();
+
     for chunk in chunks {
         if chunk.kind == "stitch" {
             let selectors = parse_selectors(&chunk.body);
@@ -767,24 +770,24 @@ pub fn evaluate_stitch_chunks(
                 match &selector.kind {
                     SelectorKind::ChunkOutput { id } => {
                         let val = outputs.get(id).ok_or_else(|| {
-                            format!("Missing output for chunk id: {} referenced in stitch: {}", id, chunk.id)
+                            format!("Stitch error: Output for chunk '{}' not found", id)
                         })?;
-                        resolved_parts.push(val.as_str());
+                        resolved_parts.push(val.trim());
                     }
                     SelectorKind::ChunkInput { id } => {
-                        let source_chunk = chunks.iter().find(|c| &c.id == id).ok_or_else(|| {
-                            format!("Missing source chunk id: {} referenced in stitch: {}", id, chunk.id)
+                        let ref_chunk = chunk_map.get(id).ok_or_else(|| {
+                            format!("Stitch error: Chunk '{}' not found for input", id)
                         })?;
-                        resolved_parts.push(source_chunk.body.as_str());
+                        resolved_parts.push(ref_chunk.body.trim());
                     }
                 }
             }
 
-            let mut stitched = resolved_parts.join("\n\n").trim().to_string();
-            if !stitched.is_empty() {
-                stitched.push('\n');
+            let mut result = resolved_parts.join("\n\n");
+            if !result.is_empty() {
+                result.push('\n');
             }
-            outputs.insert(chunk.id.clone(), stitched);
+            outputs.insert(chunk.id.clone(), result);
         }
     }
     Ok(())
@@ -820,20 +823,13 @@ pub fn stitch_output_chunks(chunks: &[CplxChunk]) -> Result<String, Box<dyn std:
 
     let mut parts = Vec::new();
     for chunk in chunks {
-        let trimmed_body = chunk.body.trim();
-        if !trimmed_body.is_empty() {
-            parts.push(trimmed_body);
-        }
+        parts.push(chunk.body.trim());
     }
 
-    let mut result = parts.join("\n\n");
-    result = result.trim().to_string();
-    
-    if !result.is_empty() {
-        result.push('\n');
-    }
+    let mut stitched = parts.join("\n\n").trim().to_string();
+    stitched.push('\n');
 
-    Ok(result)
+    Ok(stitched)
 }
 
 fn default_output_path(out_dir: &PathBuf) -> PathBuf {
@@ -905,50 +901,42 @@ impl RunStore {
 
 pub fn export_yaml_pipeline(
     chunks: &[CplxChunk],
-    out_dir: &PathBuf,
-    store_dir: &PathBuf,
-) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let bridge_path = store_dir.join("bridge.yaml");
+    out_dir: &std::path::PathBuf,
+    store_dir: &std::path::PathBuf,
+) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    let yaml_path = store_dir.join("bridge.yaml");
+    if let Some(parent) = yaml_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     let mut yaml = String::new();
-
     yaml.push_str("defaults:\n");
     yaml.push_str(&format!("  out_dir: \"{}\"\n", out_dir.display()));
     yaml.push_str(&format!("  store_dir: \"{}\"\n", store_dir.display()));
     yaml.push_str("  strip_code_fences: true\n");
-
-    yaml.push_str("nodes:\n");
-    yaml.push_str("  - id: \"main\"\n");
-    yaml.push_str("    target: \"output.txt\"\n");
+    yaml.push_str("pipeline:\n");
+    yaml.push_str("  - id: main\n");
+    yaml.push_str("    target: output.txt\n");
     yaml.push_str("    chunks:\n");
-
     for chunk in chunks {
-        yaml.push_str(&format!("      - id: \"{}\"\n", chunk.id));
-        yaml.push_str(&format!("        type: \"{}\"\n", chunk.kind));
-        
+        yaml.push_str(&format!("      - id: {}\n", chunk.id));
+        yaml.push_str(&format!("        type: {}\n", chunk.kind));
         if let Some(ref target) = chunk.target {
             yaml.push_str(&format!("        target: \"{}\"\n", target.display()));
         }
-
         let key = match chunk.kind.as_str() {
             "literal" => "content",
             "prompt" => "prompt",
             _ => "content",
         };
-
         yaml.push_str(&format!("        {}: |\n", key));
         for line in chunk.body.lines() {
-            if line.is_empty() {
-                yaml.push_str("          \n");
-            } else {
-                yaml.push_str("          ");
-                yaml.push_str(line);
-                yaml.push_str("\n");
-            }
+            yaml.push_str("          ");
+            yaml.push_str(line);
+            yaml.push('\n');
         }
     }
-
-    write_output_file(&bridge_path, &yaml)?;
-    Ok(bridge_path)
+    std::fs::write(&yaml_path, yaml)?;
+    Ok(yaml_path)
 }
 
 pub fn compute_chunk_hashes(chunks: &[CplxChunk]) -> std::collections::HashMap<String, String> {
@@ -979,7 +967,7 @@ pub fn compute_chunk_hashes(chunks: &[CplxChunk]) -> std::collections::HashMap<S
 
         sha2::Digest::update(&mut hasher, chunk.body.as_bytes());
         
-        let result = sha2::Digest::finalize(hasher);
+        let result = hasher.finalize();
         hashes.insert(chunk.id.clone(), format!("{:x}", result));
     }
     hashes
@@ -996,9 +984,7 @@ pub fn load_chunk_hashes(store_dir: &std::path::PathBuf) -> Result<std::collecti
 }
 
 pub fn save_chunk_hashes(store_dir: &std::path::PathBuf, hashes: &std::collections::HashMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
-    if !store_dir.exists() {
-        std::fs::create_dir_all(store_dir)?;
-    }
+    std::fs::create_dir_all(store_dir)?;
     let path = store_dir.join("chunk_hashes.json");
     let file = std::fs::File::create(path)?;
     serde_json::to_writer_pretty(file, hashes)?;
@@ -1025,13 +1011,7 @@ pub fn execute_prompt_chunks(
     model: &str,
     temperature: f32,
     max_tokens: u32,
-) -> Result<
-    (
-        std::collections::HashMap<String, String>,
-        std::collections::HashMap<String, String>,
-    ),
-    Box<dyn std::error::Error>,
-> {
+) -> Result<(std::collections::HashMap<String, String>, std::collections::HashMap<String, String>), Box<dyn std::error::Error>> {
     let mut chunk_map = std::collections::HashMap::new();
     for chunk in chunks {
         chunk_map.insert(chunk.id.clone(), chunk);
@@ -1039,20 +1019,12 @@ pub fn execute_prompt_chunks(
 
     let mut outputs = initial_outputs.clone();
     let mut prompts = std::collections::HashMap::new();
-
     let client = reqwest::blocking::Client::new();
 
     for id in execution_order {
-        let chunk = chunk_map
-            .get(id)
-            .ok_or_else(|| format!("Chunk {} not found in map", id))?;
-
-        debug_log(&format!(
-            "Processing chunk: {} (kind: {}), existing output: {}",
-            id,
-            chunk.kind,
-            outputs.contains_key(id)
-        ));
+        let chunk = chunk_map.get(id).ok_or_else(|| format!("Chunk not found: {}", id))?;
+        
+        debug_log(&format!("Processing chunk: {} (kind: {})", id, chunk.kind));
 
         if chunk.kind == "prompt" {
             let assembled = assemble_prompt(chunk, &chunk_map, &outputs)?;
@@ -1062,8 +1034,11 @@ pub fn execute_prompt_chunks(
                 let api_key = std::env::var("LITELLM_API_KEY")
                     .map_err(|_| "LITELLM_API_KEY environment variable is required when api_base is set")?;
 
+                if outputs.contains_key(id) {
+                    debug_log(&format!("Output for {} already exists, overwriting via API call", id));
+                }
+
                 let url = format!("{}/v1/chat/completions", api_base.trim_end_matches('/'));
-                
                 let body = serde_json::json!({
                     "model": model,
                     "temperature": temperature,
@@ -1071,8 +1046,7 @@ pub fn execute_prompt_chunks(
                     "messages": [{"role": "user", "content": assembled}]
                 });
 
-                let response = client
-                    .post(url)
+                let response = client.post(url)
                     .header("Authorization", format!("Bearer {}", api_key))
                     .json(&body)
                     .send()?;
@@ -1095,7 +1069,7 @@ pub fn execute_prompt_chunks(
 }
 
 fn main() {
-    let cli = Cli::parse();
+    let cli = <Cli as clap::Parser>::parse();
 
     let result = match cli.command {
         Commands::Build(opts) => handle_build(&opts),
@@ -1103,8 +1077,8 @@ fn main() {
         Commands::Version(opts) => handle_version(&opts),
     };
 
-    if let Err(err) = result {
-        eprintln!("Error: {}", err);
-        process::exit(1);
+    if let Err(e) = result {
+        eprintln!("Error: {}", e);
+        std::process::exit(1);
     }
 }

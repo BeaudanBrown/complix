@@ -12,20 +12,6 @@ Requirements:
 - Avoid unrelated example commands; only include Build, Graph, Version.
 ```
 
-```cplx id=cargo.body kind=literal target=Cargo.toml
-[package]
-name = "complix"
-version = "0.1.0"
-edition = "2021"
-
-[dependencies]
-clap = { version = "4.5", features = ["derive"] }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
-```
-
 ```cplx id=shared.rust_helper_rules kind=literal
 - Return ONLY Rust code (no markdown, no explanations).
 - Do NOT include any use statements.
@@ -39,7 +25,8 @@ Requirements:
 ```
 
 ```cplx id=main.imports kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:main.header}}Generate ONLY the Rust use statements needed for this file.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:main.header}}Generate ONLY the Rust use statements needed for this file.
 Provide all the use statements to satisfy this:
 Requirements:
 - Include clap imports and any std imports used by the main function.
@@ -52,7 +39,8 @@ Requirements:
 ```
 
 ```cplx id=main.cli_structs kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:main.header}}Generate Rust clap v4 structures for a CLI named "complix".
+{{chunk:shared.rust_cli_rules}}
+{{chunk:main.header}}Generate Rust clap v4 structures for a CLI named "complix".
 Requirements:
 - Use derive-based clap definitions (Parser/Subcommand).
 - Ensure that the Cli struct can be extracted with let cli = Cli::parse();
@@ -73,7 +61,26 @@ Requirements:
 ```
 
 ```cplx id=main.handle_build_fn kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:main.cli_structs}}{{chunk:main.build_helpers}}{{chunk:main.cplx_parsing}}{{chunk:main.dag_resolution}}{{chunk:main.context_injection}}{{chunk:main.chunk_outputs}}{{chunk:main.build_execution_helpers}}{{chunk:main.dotenv_helpers}}{{chunk:main.output_cache}}{{chunk:main.build_artifact_helpers}}{{chunk:main.stitch_evaluation}}{{chunk:main.target_outputs}}{{chunk:main.stitching}}{{chunk:main.output_helpers}}{{chunk:main.run_store}}{{chunk:main.yaml_bridge}}{{chunk:main.change_detection}}{{chunk:main.litellm_client}}Generate the `handle_build` function.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:main.cli_structs}}
+{{chunk:main.build_helpers}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.dag_resolution}}
+{{chunk:main.context_injection}}
+{{chunk:main.chunk_outputs}}
+{{chunk:main.build_execution_helpers}}
+{{chunk:main.dotenv_helpers}}
+{{chunk:main.output_cache}}
+{{chunk:main.build_artifact_helpers}}
+{{chunk:main.stitch_evaluation}}
+{{chunk:main.target_outputs}}
+{{chunk:main.stitching}}
+{{chunk:main.output_helpers}}
+{{chunk:main.run_store}}
+{{chunk:main.yaml_bridge}}
+{{chunk:main.change_detection}}
+{{chunk:main.litellm_client}}
+Generate the `handle_build` function.
 Requirements:
 - Signature: `pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error>>`.
 - Validate specs_dir exists (error if missing).
@@ -97,14 +104,16 @@ Requirements:
 ```
 
 ```cplx id=main.handle_graph_fn kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:main.cli_structs}}Generate the `handle_graph` function.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:main.cli_structs}}Generate the `handle_graph` function.
 Requirements:
 - Signature: `pub fn handle_graph(opts: &GraphOptions) -> Result<(), Box<dyn std::error::Error>>`.
 - Stub only: print a short message indicating graph generation is not implemented.
 ```
 
 ```cplx id=main.handle_version_fn kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:main.cli_structs}}Generate the `handle_version` function.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:main.cli_structs}}Generate the `handle_version` function.
 Requirements:
 - Signature: `pub fn handle_version(opts: &VersionOptions) -> Result<(), Box<dyn std::error::Error>>`.
 - Read the version via std::env::var("CARGO_PKG_VERSION") with a fallback string (e.g., "unknown").
@@ -112,7 +121,10 @@ Requirements:
 ```
 
 ```cplx id=main.build_helpers kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cli_structs}}{{chunk:main.header}}Generate helper functions for the build flow.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cli_structs}}
+{{chunk:main.header}}Generate helper functions for the build flow.
 Requirements:
 - Provide a function `resolve_build_paths(opts: &BuildOptions) -> (PathBuf, PathBuf, PathBuf)`.
 - Provide a function `ensure_output_dirs(out_dir: &PathBuf, store_dir: &PathBuf) -> Result<(), Box<dyn std::error::Error>>`.
@@ -120,7 +132,9 @@ Requirements:
 ```
 
 ```cplx id=main.cplx_parsing kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.header}}Generate Rust types and helper functions to parse .cplx files.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.header}}Generate Rust types and helper functions to parse .cplx files.
 Requirements:
 - Define a `CplxChunk` struct with fields: id (String), kind (String), body (String), source (PathBuf), target (Option<PathBuf>).
 - Derive Clone for CplxChunk (needed for graph indexing).
@@ -138,7 +152,10 @@ Requirements:
 ```
 
 ```cplx id=main.selector_parsing kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.header}}Generate helpers to parse mustache selectors from chunk bodies.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.header}}Generate helpers to parse mustache selectors from chunk bodies.
 Requirements:
 - Use fully-qualified paths for types where needed to avoid extra use statements.
 - Define `SelectorKind` enum with variants:
@@ -158,7 +175,11 @@ Requirements:
 ```
 
 ```cplx id=main.dag_resolution kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.selector_parsing}}{{chunk:main.header}}Generate helpers for dependency graph construction and DAG resolution.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.selector_parsing}}
+{{chunk:main.header}}Generate helpers for dependency graph construction and DAG resolution.
 Requirements:
 - Use fully-qualified paths for types where needed to avoid extra use statements.
 - Define a `ChunkGraph` struct with fields:
@@ -192,7 +213,12 @@ Requirements:
 ```
 
 ```cplx id=main.context_injection kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.selector_parsing}}{{chunk:main.debug_helpers}}{{chunk:main.header}}Generate helpers for prompt context injection.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.selector_parsing}}
+{{chunk:main.debug_helpers}}
+{{chunk:main.header}}Generate helpers for prompt context injection.
 Requirements:
 - Use fully-qualified paths for types where needed to avoid extra use statements.
 - Provide `assemble_prompt(chunk: &CplxChunk, chunk_map: &std::collections::HashMap<String, &CplxChunk>, outputs: &std::collections::HashMap<String, String>) -> Result<String, Box<dyn std::error::Error>>`.
@@ -208,7 +234,10 @@ Requirements:
 ```
 
 ```cplx id=main.chunk_outputs kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.header}}Generate helpers for initial chunk outputs.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.header}}Generate helpers for initial chunk outputs.
 Requirements:
 - Use fully-qualified paths for types where needed to avoid extra use statements.
 - Provide `collect_literal_outputs(chunks: &[CplxChunk]) -> std::collections::HashMap<String, String>`.
@@ -218,7 +247,14 @@ Requirements:
 ```
 
 ```cplx id=main.build_execution_helpers kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.dag_resolution}}{{chunk:main.change_detection}}{{chunk:main.output_cache}}{{chunk:main.debug_helpers}}{{chunk:main.header}}Generate helpers to compute impacted execution order.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.dag_resolution}}
+{{chunk:main.change_detection}}
+{{chunk:main.output_cache}}
+{{chunk:main.debug_helpers}}
+{{chunk:main.header}}Generate helpers to compute impacted execution order.
 Requirements:
 - Use fully-qualified paths for types where needed to avoid extra use statements.
 - Provide `compute_impacted_execution_order(chunks: &[CplxChunk], store_dir: &PathBuf, graph: &ChunkGraph, topo_order: &[String]) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>>`.
@@ -231,7 +267,11 @@ Requirements:
 ```
 
 ```cplx id=main.build_artifact_helpers kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.run_store}}{{chunk:main.header}}Generate helpers to assemble outputs and write build artifacts.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.run_store}}
+{{chunk:main.header}}Generate helpers to assemble outputs and write build artifacts.
 Requirements:
 - Use fully-qualified paths for types where needed to avoid extra use statements.
 - Provide `apply_outputs_to_chunks(chunks: &[CplxChunk], outputs: &std::collections::HashMap<String, String>) -> Vec<CplxChunk>`.
@@ -242,7 +282,9 @@ Requirements:
 ```
 
 ```cplx id=main.debug_helpers kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.header}}Generate debug logging helpers.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.header}}Generate debug logging helpers.
 Requirements:
 - Use fully-qualified paths for types where needed to avoid extra use statements.
 - Provide `debug_enabled() -> bool` that returns true if the COMPLIX_DEBUG env var is set to "1" or "true" (case-insensitive).
@@ -250,7 +292,9 @@ Requirements:
 ```
 
 ```cplx id=main.dotenv_helpers kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.header}}Generate helpers to load .env files into process environment.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.header}}Generate helpers to load .env files into process environment.
 Requirements:
 - Use fully-qualified paths for types where needed to avoid extra use statements.
 - Provide `load_dotenv(path: &std::path::PathBuf) -> Result<(), Box<dyn std::error::Error>>`.
@@ -264,7 +308,10 @@ Requirements:
 ```
 
 ```cplx id=main.output_cache kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.header}}Generate helpers for caching latest outputs.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.header}}Generate helpers for caching latest outputs.
 Requirements:
 - Use fully-qualified paths for types where needed to avoid extra use statements.
 - Provide `load_output_cache(store_dir: &std::path::PathBuf) -> Result<std::collections::HashMap<String, String>, Box<dyn std::error::Error>>`.
@@ -274,7 +321,11 @@ Requirements:
 ```
 
 ```cplx id=main.stitch_evaluation kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.selector_parsing}}{{chunk:main.header}}Generate helpers to evaluate stitch chunks.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.selector_parsing}}
+{{chunk:main.header}}Generate helpers to evaluate stitch chunks.
 Requirements:
 - Use fully-qualified paths for types where needed to avoid extra use statements.
 - Provide `evaluate_stitch_chunks(chunks: &[CplxChunk], outputs: &mut std::collections::HashMap<String, String>) -> Result<(), Box<dyn std::error::Error>>`.
@@ -290,7 +341,11 @@ Requirements:
 ```
 
 ```cplx id=main.target_outputs kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.output_helpers}}{{chunk:main.header}}Generate helpers to write target outputs.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.output_helpers}}
+{{chunk:main.header}}Generate helpers to write target outputs.
 Requirements:
 - Use fully-qualified paths for types where needed to avoid extra use statements.
 - Provide `write_target_outputs(chunks: &[CplxChunk], outputs: &std::collections::HashMap<String, String>, out_dir: &PathBuf) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>>`.
@@ -301,7 +356,10 @@ Requirements:
 ```
 
 ```cplx id=main.stitching kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.header}}Generate Rust helpers for stitching output chunks.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.header}}Generate Rust helpers for stitching output chunks.
 Requirements:
 - Provide a function `stitch_output_chunks(chunks: &[CplxChunk]) -> Result<String, Box<dyn std::error::Error>>`.
 - Include all chunks in their current order.
@@ -312,7 +370,9 @@ Requirements:
 ```
 
 ```cplx id=main.output_helpers kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.header}}Generate Rust helpers for output paths and writing files.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.header}}Generate Rust helpers for output paths and writing files.
 Requirements:
 - Provide `default_output_path(out_dir: &PathBuf) -> PathBuf` that returns out_dir.join("output.txt").
 - Provide `write_output_file(path: &PathBuf, contents: &str) -> Result<(), Box<dyn std::error::Error>>`
@@ -320,7 +380,9 @@ Requirements:
 ```
 
 ```cplx id=main.run_store kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.header}}Generate a small run store for build artifacts.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.header}}Generate a small run store for build artifacts.
 Requirements:
 - Define a struct `RunStore` with fields `root: PathBuf` and `run_id: String`.
 - Provide `fn new(root: &PathBuf) -> Result<RunStore, Box<dyn std::error::Error>>` that creates
@@ -337,7 +399,11 @@ Requirements:
 ```
 
 ```cplx id=main.yaml_bridge kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.output_helpers}}{{chunk:main.header}}Generate a helper to export parsed .cplx chunks into the YAML pipeline format.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.output_helpers}}
+{{chunk:main.header}}Generate a helper to export parsed .cplx chunks into the YAML pipeline format.
 Requirements:
 - Provide `export_yaml_pipeline(chunks: &[CplxChunk], out_dir: &PathBuf, store_dir: &PathBuf) -> Result<PathBuf, Box<dyn std::error::Error>>`.
 - Write the YAML file to store_dir.join("bridge.yaml") and return that path.
@@ -353,7 +419,11 @@ Requirements:
 ```
 
 ```cplx id=main.change_detection kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.selector_parsing}}{{chunk:main.header}}Generate helpers to detect changed chunks between runs.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.selector_parsing}}
+{{chunk:main.header}}Generate helpers to detect changed chunks between runs.
 Requirements:
 - Use fully-qualified paths for types (e.g., std::collections::HashMap) to avoid use statements.
 - Provide `compute_chunk_hashes(chunks: &[CplxChunk]) -> std::collections::HashMap<String, String>`.
@@ -371,7 +441,13 @@ Requirements:
 ```
 
 ```cplx id=main.litellm_client kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:shared.rust_helper_rules}}{{chunk:main.cplx_parsing}}{{chunk:main.context_injection}}{{chunk:main.chunk_outputs}}{{chunk:main.debug_helpers}}{{chunk:main.header}}Generate a minimal LiteLLM client for prompt chunks.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:shared.rust_helper_rules}}
+{{chunk:main.cplx_parsing}}
+{{chunk:main.context_injection}}
+{{chunk:main.chunk_outputs}}
+{{chunk:main.debug_helpers}}
+{{chunk:main.header}}Generate a minimal LiteLLM client for prompt chunks.
 Requirements:
 - Use fully-qualified paths for types (e.g., std::collections::HashMap) to avoid use statements.
 - Provide a function:
@@ -397,7 +473,13 @@ Requirements:
 ```
 
 ```cplx id=main.main_fn kind=prompt
-{{chunk:shared.rust_cli_rules}}{{chunk:main.handle_build_fn}}{{chunk:main.handle_graph_fn}}{{chunk:main.handle_version_fn}}{{chunk:main.build_helpers}}{{chunk:main.header}}{{chunk:main.cli_structs}}Generate the main function wiring clap parsing to command handlers.
+{{chunk:shared.rust_cli_rules}}
+{{chunk:main.handle_build_fn}}
+{{chunk:main.handle_graph_fn}}
+{{chunk:main.handle_version_fn}}
+{{chunk:main.build_helpers}}
+{{chunk:main.header}}
+{{chunk:main.cli_structs}}Generate the main function wiring clap parsing to command handlers.
 Requirements:
 - Parse args, match commands by value, and call the stub handler functions with borrowed options.
 - Here is an example, don't deviate from this: let result = match cli.command {

@@ -1,7 +1,3 @@
-```cplx id=test.txxt kind=literal target=test.txt
-Write a short poem
-```
-
 ```cplx id=flake.body kind=prompt target=flake.nix
 Generate a Nix flake for the "Complix Next" Rust CLI project.
 
