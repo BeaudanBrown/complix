@@ -90,10 +90,10 @@ pub struct VersionOptions {
 
 pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error>> {
     if !opts.specs_dir.exists() {
-        return Err(format!("Specs directory not found: {:?}", opts.specs_dir).into());
+        return Err(format!("Specs directory does not exist: {:?}", opts.specs_dir).into());
     }
 
-    load_dotenv(&std::env::current_dir()?.join(".env"))?;
+    load_dotenv(&PathBuf::from(".env"))?;
     load_dotenv(&opts.specs_dir.join(".env"))?;
 
     let (specs_dir, out_dir, store_dir) = resolve_build_paths(opts);
@@ -119,7 +119,7 @@ pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error
         outputs.entry(id).or_insert(val);
     }
 
-    let (prompt_outputs, prompts) = execute_prompt_chunks(
+    let (new_outputs, prompts) = execute_prompt_chunks(
         &all_chunks,
         &execution_order,
         &outputs,
@@ -130,9 +130,7 @@ pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error
         opts.max_tokens,
     )?;
 
-    for (id, val) in prompt_outputs {
-        outputs.insert(id, val);
-    }
+    outputs.extend(new_outputs);
 
     evaluate_stitch_chunks(&all_chunks, &mut outputs)?;
 
@@ -144,24 +142,18 @@ pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error
     write_run_store_outputs(&run_store, &outputs, &prompts)?;
 
     let final_chunks = apply_outputs_to_chunks(&all_chunks, &outputs);
-    let stitched_content = stitch_output_chunks(&final_chunks)?;
-    let legacy_path = out_dir.join("build.txt");
-    write_output_file(&legacy_path, &stitched_content)?;
-    run_store.write_rendered("build", &stitched_content)?;
+    let rendered_content = stitch_output_chunks(&final_chunks)?;
+    run_store.write_rendered("build", &rendered_content)?;
 
     export_yaml_pipeline(&all_chunks, &out_dir, &store_dir)?;
 
-    println!("Build complete:");
-    println!("  Specs: {:?}", specs_dir);
-    println!("  Output: {:?}", out_dir);
-    println!("  Store: {:?}", store_dir);
-    println!("  Files: {}", cplx_files.len());
-    println!("  Chunks: {}", all_chunks.len());
-    println!("  Changed: {}", changed_ids.len());
-    println!("  Targets written: {}", written_targets.len());
-    for path in written_targets {
-        println!("    - {:?}", path);
-    }
+    println!("Build complete.");
+    println!("Specs: {:?}", specs_dir);
+    println!("Output: {:?}", out_dir);
+    println!("Store: {:?}", store_dir);
+    println!("Files: {}, Chunks: {}", cplx_files.len(), all_chunks.len());
+    println!("Changed Chunks: {}", changed_ids.len());
+    println!("Target files written: {:?}", written_targets);
 
     Ok(())
 }
@@ -511,6 +503,36 @@ pub fn downstream_of(changed: &std::collections::HashSet<String>, graph: &ChunkG
             for dep in dependents {
                 if impacted.insert(dep.clone()) {
                     stack.push(dep.clone());
+                }
+            }
+        }
+    }
+    impacted
+}
+
+pub fn upstream_of(changed: &std::collections::HashSet<String>, graph: &ChunkGraph) -> std::collections::HashSet<String> {
+    let mut impacted = changed.clone();
+    let mut stack: Vec<String> = changed.iter().cloned().collect();
+
+    while let Some(id) = stack.pop() {
+        if let Some(dependencies) = graph.deps.get(&id) {
+            for dep in dependencies {
+                if impacted.insert(dep.clone()) {
+                    stack.push(dep.clone());
+                }
+            }
+        }
+    }
+    impacted
+}
+
+pub fn execution_plan_for_changed(changed_ids: &[String], graph: &ChunkGraph) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let changed_set: std::collections::HashSet<String> = changed_ids.iter().cloned().collect();
+    let impacted = downstream_of(&changed_set, graph);
+    let topo_order = topological_sort(graph)?;
+    
+    Ok(topo_order.into_iter().filter(|id| impacted.contains(id)).collect())
+}
 
 pub fn assemble_prompt(
     chunk: &CplxChunk,
@@ -587,8 +609,9 @@ pub fn compute_impacted_execution_order(
     let current_hashes = compute_chunk_hashes(chunks);
     let previous_hashes = load_chunk_hashes(store_dir)?;
     let mut changed_ids = changed_chunk_ids(&current_hashes, &previous_hashes);
-    
     save_chunk_hashes(store_dir, &current_hashes)?;
+
+    debug_log(&format!("Hash-changed IDs: {:?}", changed_ids));
 
     let output_cache = load_output_cache(store_dir)?;
     let mut missing_output_ids = Vec::new();
@@ -600,43 +623,30 @@ pub fn compute_impacted_execution_order(
         }
     }
 
-    if !changed_ids.is_empty() {
-        debug_log(&format!("Changed IDs: {:?}", changed_ids));
-    }
     if !missing_output_ids.is_empty() {
-        debug_log(&format!("Missing output IDs: {:?}", missing_output_ids));
+        debug_log(&format!("Missing-output IDs: {:?}", missing_output_ids));
         changed_ids.extend(missing_output_ids);
         changed_ids.sort();
         changed_ids.dedup();
     }
 
-    let mut changed_set = std::collections::HashSet::new();
-    for id in &changed_ids {
-        changed_set.insert(id.clone());
-    }
+    let changed_set: std::collections::HashSet<String> = changed_ids.iter().cloned().collect();
+    let downstream = downstream_of(&changed_set, graph);
+    let impacted_set = upstream_of(&downstream, graph);
 
-    let mut impacted_set = downstream_of(&changed_set, graph);
-    
-    let mut final_impacted = impacted_set.clone();
-    for id in &impacted_set {
-        if let Some(dependencies) = graph.deps.get(id) {
-            for dep_id in dependencies {
-                final_impacted.insert(dep_id.clone());
-            }
-        }
-    }
+    let mut impacted_vec: Vec<String> = impacted_set.iter().cloned().collect();
+    impacted_vec.sort();
+    debug_log(&format!("Total impacted IDs (downstream + upstream closure): {:?}", impacted_vec));
 
-    let mut execution_order = Vec::new();
-    for id in topo_order {
-        if final_impacted.contains(id) {
-            execution_order.push(id.clone());
-        }
-    }
+    let filtered_execution_order: Vec<String> = topo_order
+        .iter()
+        .filter(|id| impacted_set.contains(*id))
+        .cloned()
+        .collect();
 
-    debug_log(&format!("Impacted IDs: {:?}", final_impacted));
-    debug_log(&format!("Execution order: {:?}", execution_order));
+    debug_log(&format!("Final execution order: {:?}", filtered_execution_order));
 
-    Ok((execution_order, changed_ids))
+    Ok((filtered_execution_order, changed_ids))
 }
 
 pub fn apply_outputs_to_chunks(
