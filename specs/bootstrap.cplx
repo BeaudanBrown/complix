@@ -96,7 +96,7 @@ Requirements:
 - Set BuildOptions.api_base type to String with default "https://litellm.bepis.lol".
 - Set BuildOptions.context_format type to String with default "labeled".
 - Set BuildOptions.temperature type to f32 with default 0.0.
-- Set BuildOptions.max_tokens type to u32 with default 1200.
+- Set BuildOptions.max_tokens type to u32 with default 10000.
 - Keep it concise and readable.
 ```
 

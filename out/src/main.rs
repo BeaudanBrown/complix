@@ -33,7 +33,7 @@ pub enum Commands {
 
 #[derive(Args)]
 pub struct BuildOptions {
-    /// Directory containing build specifications.
+    /// Directory containing specification files.
     #[arg(long, default_value = "specs")]
     pub specs_dir: PathBuf,
 
@@ -66,7 +66,7 @@ pub struct BuildOptions {
     pub temperature: f32,
 
     /// Maximum number of tokens to generate.
-    #[arg(long, default_value_t = 1200)]
+    #[arg(long, default_value_t = 10000)]
     pub max_tokens: u32,
 }
 
@@ -83,17 +83,17 @@ pub struct GraphOptions {
 
 #[derive(Args)]
 pub struct VersionOptions {
-    /// Display extended version information.
+    /// Display detailed version information.
     #[arg(long)]
     pub long: bool,
 }
 
 pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error>> {
     if !opts.specs_dir.exists() {
-        return Err(format!("Specs directory does not exist: {:?}", opts.specs_dir).into());
+        return Err(format!("Specification directory not found: {:?}", opts.specs_dir).into());
     }
 
-    load_dotenv(&PathBuf::from(".env"))?;
+    load_dotenv(&std::path::PathBuf::from(".env"))?;
     load_dotenv(&opts.specs_dir.join(".env"))?;
 
     let (specs_dir, out_dir, store_dir) = resolve_build_paths(opts);
@@ -104,7 +104,6 @@ pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error
     for file in &cplx_files {
         all_chunks.extend(parse_cplx_file(file)?);
     }
-
     validate_unique_ids(&all_chunks)?;
 
     let graph = build_chunk_graph(&all_chunks)?;
@@ -119,7 +118,7 @@ pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error
         outputs.entry(id).or_insert(val);
     }
 
-    let (new_outputs, prompts) = execute_prompt_chunks(
+    let (prompt_outputs, prompts) = execute_prompt_chunks(
         &all_chunks,
         &execution_order,
         &outputs,
@@ -130,10 +129,11 @@ pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error
         opts.max_tokens,
     )?;
 
-    outputs.extend(new_outputs);
+    for (id, val) in prompt_outputs {
+        outputs.insert(id, val);
+    }
 
     evaluate_stitch_chunks(&all_chunks, &mut outputs)?;
-
     save_output_cache(&store_dir, &outputs)?;
 
     let written_targets = write_target_outputs(&all_chunks, &outputs, &out_dir)?;
@@ -142,18 +142,22 @@ pub fn handle_build(opts: &BuildOptions) -> Result<(), Box<dyn std::error::Error
     write_run_store_outputs(&run_store, &outputs, &prompts)?;
 
     let final_chunks = apply_outputs_to_chunks(&all_chunks, &outputs);
-    let rendered_content = stitch_output_chunks(&final_chunks)?;
-    run_store.write_rendered("build", &rendered_content)?;
+    let stitched_content = stitch_output_chunks(&final_chunks)?;
+    run_store.write_rendered("build", &stitched_content)?;
 
     export_yaml_pipeline(&all_chunks, &out_dir, &store_dir)?;
 
-    println!("Build complete.");
-    println!("Specs: {:?}", specs_dir);
-    println!("Output: {:?}", out_dir);
-    println!("Store: {:?}", store_dir);
-    println!("Files: {}, Chunks: {}", cplx_files.len(), all_chunks.len());
-    println!("Changed Chunks: {}", changed_ids.len());
-    println!("Target files written: {:?}", written_targets);
+    println!("Build Summary:");
+    println!("  Specs Dir: {:?}", specs_dir);
+    println!("  Out Dir:   {:?}", out_dir);
+    println!("  Store Dir: {:?}", store_dir);
+    println!("  Files:     {}", cplx_files.len());
+    println!("  Chunks:    {}", all_chunks.len());
+    println!("  Changed:   {}", changed_ids.len());
+    println!("  Targets:   {}", written_targets.len());
+    for path in written_targets {
+        println!("    - {:?}", path);
+    }
 
     Ok(())
 }
@@ -188,8 +192,12 @@ pub fn ensure_output_dirs(
     out_dir: &PathBuf,
     store_dir: &PathBuf,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    fs::create_dir_all(out_dir)?;
-    fs::create_dir_all(store_dir)?;
+    if !out_dir.exists() {
+        fs::create_dir_all(out_dir)?;
+    }
+    if !store_dir.exists() {
+        fs::create_dir_all(store_dir)?;
+    }
     Ok(())
 }
 
