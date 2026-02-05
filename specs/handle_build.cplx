@@ -1,0 +1,259 @@
+```cplx id=handle_build_structs kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:handle_build_plan}}
+{{chunk:rust_gen}}
+You should implement ONLY the data structure definitions required to implement the handle_build plan above.
+Ensure that the appropriate #[derive...] macros are present
+Ensure that the api endpoint can be configured for the project.
+```
+
+```cplx id=handle_build_structs_old kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Application entry:
+~~~~~~~~~
+{{chunk:handle_build}}
+{{chunk:load_project_config}}
+{{chunk:scan_and_parse_specs}}
+{{chunk:build_dependency_graph}}
+{{chunk:validate_graph_topology}}
+{{chunk:load_persistent_store}}
+{{chunk:compute_node_hashes}}
+{{chunk:identify_dirty_nodes}}
+{{chunk:execute_graph_nodes}}
+{{chunk:write_output_artifacts}}
+{{chunk:save_persistent_store}}
+~~~~~~~~~
+{{chunk:define_structs}}
+```
+
+```cplx id=handle_build kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Application entry:
+~~~~~~~~~
+{{chunk:main_fn}}
+~~~~~~~~~
+{{chunk:handle_build_plan}}
+{{chunk:handle_build_structs}}
+{{chunk:single_fn}}
+Function to implement: handle_build
+```
+
+```cplx id=load_project_config kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Call context: handle_build
+~~~~~~~~~
+{{chunk:handle_build}}
+~~~~~~~~~
+{{chunk:handle_build_structs}}
+{{chunk:full_fn}}
+Function to implement: load_project_config.
+The api key should load COMPLIX_API_KEY from env
+The default model should be gemini-3-flash-preview
+```
+
+```cplx id=scan_and_parse_specs kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Call context: handle_build
+~~~~~~~~~
+{{chunk:handle_build}}
+~~~~~~~~~
+{{chunk:handle_build_structs}}
+{{chunk:full_fn}}
+Function to implement: scan_and_parse_specs.
+```
+
+```cplx id=build_dependency_graph kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Call context: handle_build
+~~~~~~~~~
+{{chunk:handle_build}}
+~~~~~~~~~
+{{chunk:handle_build_structs}}
+{{chunk:full_fn}}
+Function to implement: build_dependency_graph.
+The content is stored in the chunk, NOT in the chunk kind.
+```
+
+```cplx id=validate_graph_topology kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Call context: handle_build
+~~~~~~~~~
+{{chunk:handle_build}}
+~~~~~~~~~
+{{chunk:handle_build_structs}}
+{{chunk:full_fn}}
+Function to implement: validate_graph_topology.
+Useful 
+pub fn toposort<G>(g: G, space: Option<&mut DfsSpace<G::NodeId, G::Map>>) -> Result<Vec<G::NodeId>, Cycle<G::NodeId>>
+where
+G: IntoNeighborsDirected + IntoNodeIdentifiers + Visitable,
+```
+
+```cplx id=load_persistent_store kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Call context: handle_build
+~~~~~~~~~
+{{chunk:handle_build}}
+~~~~~~~~~
+{{chunk:handle_build_structs}}
+{{chunk:full_fn}}
+Function to implement: load_persistent_store.
+```
+
+```cplx id=compute_node_hashes kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Call context: handle_build
+~~~~~~~~~
+{{chunk:handle_build}}
+~~~~~~~~~
+{{chunk:handle_build_structs}}
+{{chunk:full_fn}}
+Function to implement: compute_node_hashes.
+Note: getting the chunk from the graph will return an option.
+```
+
+```cplx id=identify_dirty_nodes kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Call context: handle_build
+~~~~~~~~~
+{{chunk:handle_build}}
+~~~~~~~~~
+{{chunk:handle_build_structs}}
+{{chunk:full_fn}}
+Function to implement: identify_dirty_nodes.
+```
+
+```cplx id=execute_graph_nodes kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Call context: handle_build
+~~~~~~~~~
+{{chunk:handle_build}}
+~~~~~~~~~
+{{chunk:handle_build_structs}}
+{{chunk:full_fn}}
+Function to implement: execute_graph_nodes.
+The chunk config should be type ChunkConfig
+```
+
+```cplx id=write_output_artifacts kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Call context: handle_build
+~~~~~~~~~
+{{chunk:handle_build}}
+~~~~~~~~~
+{{chunk:handle_build_structs}}
+{{chunk:full_fn}}
+Function to implement: write_output_artifacts.
+```
+
+```cplx id=save_persistent_store kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Call context: handle_build
+~~~~~~~~~
+{{chunk:handle_build}}
+~~~~~~~~~
+{{chunk:handle_build_structs}}
+{{chunk:full_fn}}
+Function to implement: save_persistent_store.
+```
+
+```cplx id=handle_build_plan kind=literal
+Here is the technical plan for the `handle_build` function within the Complix build system.
+
+### `handle_build` Execution Flow
+
+The build process is designed as a linear pipeline that transforms raw specification files into realized output artifacts. The function will orchestrate the following stages:
+
+1.  **Configuration & Environment Setup**:
+    Initialize the build context by verifying the existence of the specification directory and creating the output directory if it doesn't exist. Load project-level configuration (e.g., API keys, default model settings) from a config file or environment variables.
+
+2.  **Parsing & Graph Construction**:
+    Scan the specified `specs/` directory recursively for `.cplx` files. Invoke the parsing subsystem to extract chunks (Literal, Prompt, Stitch) and their metadata. Assemble these chunks into a directed acyclic graph (DAG) where edges represent dependencies (e.g., `{chunk:id}`).
+
+3.  **Graph Validation**:
+    Perform structural integrity checks on the graph. This includes detecting cycles (which are illegal), ensuring all referenced IDs exist, and verifying that there are no duplicate chunk IDs. Fail fast if the graph is invalid.
+
+4.  **State Loading & Hashing**:
+    Load the persistent run store from the `.complix` directory (unless the `force` flag is active). Compute a deterministic Merkle hash for every node in the current graph. This hash combines the node's definition (content/prompt), configuration, and the recursive hashes of its dependencies.
+
+5.  **Differential Analysis (The Dirty Frontier)**:
+    Compare the computed current hashes against the stored hashes in the run store. Identify the set of "dirty" nodes—those that have changed or depend on changed nodes. If the `force` flag is true, mark all nodes as dirty.
+
+6.  **Parallel Execution**:
+    Execute the dirty nodes in topological order. Use a concurrent task manager (via `tokio`) to process independent nodes in parallel.
+    *   **Literals/Stitches**: Resolve immediately by interpolating dependency outputs.
+    *   **Prompts**: Dispatch to the LLM provider, respecting rate limits and retries.
+    *   **Caching**: As each node resolves, update the in-memory run store with the new output and hash.
+
+7.  **Artifact Materialization**:
+    Traverse the fully resolved graph. Filter for nodes that possess a `target` attribute. Write the resolved content of these nodes to their specified paths in the `out/` directory.
+
+8.  **State Persistence**:
+    Serialize the updated run store (mapping IDs to hashes and outputs) back to disk in the `.complix` directory to enable incremental builds for the next run.
+
+### Helper Functions
+
+The `handle_build` function will delegate logic to the following helper functions:
+
+- `load_project_config`
+- `scan_and_parse_specs`
+- `build_dependency_graph`
+- `validate_graph_topology`
+- `load_persistent_store`
+- `compute_node_hashes`
+- `identify_dirty_nodes`
+- `execute_graph_nodes`
+- `write_output_artifacts`
+- `save_persistent_store`
+```

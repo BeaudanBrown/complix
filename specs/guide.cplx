@@ -1,0 +1,30 @@
+```cplx id=rust_gen kind=literal
+You are generating Rust code.
+Requirements:
+- Return ONLY Rust code (no markdown fences, no explanations).
+- Do NOT include any `use` statements.
+- You may receive prior generated Rust code in the input; treat it as authoritative context.
+- Do not restate or re-emit code that is already present in the input.
+- Do not change field names or types once defined in the provided context.
+- Do not add new options or commands beyond the specified set.
+```
+
+```cplx id=guide kind=literal
+PROJECT DESCRIPTION:
+Complix is a build system and compiler for LLM-assisted software development that treats code generation as a first-class build step. At its core, Complix enables hybrid authoring: developers write `.cplx` specification files that weave together hand-written code (literal chunks), LLM-generated code (prompt chunks), and composable assemblies (stitch chunks). The system compiles these specifications into ordinary source code files that can be executed, tested, and version-controlled without any runtime dependency on Complix itself. The fundamental insight is that well-crafted prompts are specifications—when a prompt reliably produces correct code, that relationship should be explicit, reproducible, and integrated into the build pipeline rather than hidden behind interactive autocomplete.
+
+The `.cplx` file format defines discrete chunks that can reference each other using mustache-style selectors like `chunk:other_id` or `chunk:other_id:input` but surrounded by double {}. Each chunk declares its kind—literal content passes through unchanged, prompt chunks are sent to an LLM for generation, and stitch chunks assemble the outputs of other chunks into intermediate compositions. Chunks form a directed acyclic graph based on these references, which the build system traverses in topological order. Chunks may optionally declare a target path, causing their resolved output to be written to that file location. The system supports incremental builds through content hashing and dependency tracking: when upstream chunks change, only downstream dependents need re-evaluation.
+
+The workflow centers on reproducibility and developer control. Prompt chunks are executed against configurable LLM endpoints with customizable parameters (model, temperature, context formatting), and their outputs become stable inputs for downstream chunks once accepted. The build system maintains a run store for caching outputs and assembled prompts, enabling inspection of what was sent to models and what was received. This architecture allows teams to mix deterministic hand-written code with AI-generated content while maintaining auditability, stable builds, and the ability to regenerate or update specific chunks independently. The output is always plain source code—if Complix disappears, the generated artifacts remain fully functional.
+```
+
+```cplx id=technical_plan kind=literal
+TECHNICAL PLAN:
+Complix will be architected as a high-performance command-line interface (CLI) application built in Rust, leveraging its strong type system and ecosystem for concurrency and file handling. The application entry point will be powered by `clap` for robust argument parsing, exposing commands such as `build`, `clean`, and `watch`. The internal architecture follows a classic compiler pipeline: a frontend for scanning and parsing source files, a middle-end for graph analysis and dependency resolution, and a backend for executing LLM prompts and materializing file outputs. This modular design ensures separation of concerns, where the core build logic is decoupled from specific LLM provider implementations or storage mechanisms.
+
+The core logic will be driven by a custom parser built on top of a Markdown parsing library like `pulldown-cmark`. The application will scan the `specs/` directory for `.cplx` files, treating them as source modules. The parser will extract fenced code blocks, interpreting the info-string (e.g., `StartChunk id=main kind=prompt target=src/main.rs`) to determine chunk metadata. Internally, the application will construct a `ChunkGraph` struct using a graph library like `petgraph`. As the parser identifies Mustache-style interpolation tokens (e.g., `chunk:other_id` surrounded by double {}), these will be converted into directed edges in the graph. During this phase, the tool will perform a topological sort to detect circular dependencies (returning an error if found) and produce an execution schedule, while also grouping "bundled" variables defined by stitch chunks into accessible context nodes.
+
+Incremental compilation will be handled by a `StateEngine` module that manages persistence in the `.complix` directory using `serde_json`. Before execution, the engine will compute a Merkle-tree-like hash for every node in the graph. This hash will combine the chunk's literal content, its configuration (model, parameters), and the resolved output hashes of all its upstream dependencies. By comparing these current hashes against the persisted JSON run store, the system can identify a "dirty frontier." The execution strategy will then filter the topological schedule to run only the nodes that have changed or are downstream of a change, retrieving cached outputs for unchanged upstream dependencies to ensure context is fully available without unnecessary re-computation.
+
+The execution phase will utilize Rust’s `tokio` runtime to process the dirty nodes in parallel batches based on their dependency depth. Prompt chunks will be dispatched as async tasks using a provider-agnostic HTTP client (like `reqwest`), relying on the provider’s API to handle rate-limiting backpressure. Stitch chunks and literal chunks will be processed locally, performing simple string interpolation to concatenate references or substitute variables. Once a chunk is resolved, its output is cached in the run store. Finally, a `Writer` system will traverse the graph one last time, identifying chunks with a `target` attribute and writing their final resolved content to the specified paths in the `out/` folder, ensuring the file system reflects the latest state of the build.
+```

@@ -1,10 +1,16 @@
-```cplx id=flake.body kind=prompt target=flake.nix
+```cplx id=v3-flake kind=prompt target=flake.nix
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+MAIN FILE:
+{{chunk:main_file}}
+Your plan:
 Generate a Nix flake for the "Complix Next" Rust CLI project.
 
 Requirements:
 - Return ONLY valid Nix code (no markdown fences, no explanations).
-- Provide a devShell that includes the required Rust build inputs:
-  rustc, cargo, rustfmt, clippy, rust-analyzer.
+- Provide a devShell that includes the required Rust build inputs required to run the above code
 - Use rustPlatform.buildRustPackage with cargoLock (lockFile = ./Cargo.lock).
 - Keep buildInputs empty unless a dependency is truly required.
 - Use valid Nix identifiers for let-bound values (avoid hyphens in variable names).
@@ -17,5 +23,5 @@ Requirements:
 - Use nixpkgs (nixos-25.11) and flake-utils inputs (Note that it is NOT flake_utils).
 - Provide apps entries so `nix run .#complix` works (set apps.default and apps.complix).
 
-The output should be a complete flake.nix file using nixos-25.11.
+The output should be a complete flake.nix file using nixos-25.11, do NOT use 24.11.
 ```

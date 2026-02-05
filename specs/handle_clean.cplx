@@ -1,0 +1,13 @@
+```cplx id=handle_clean kind=prompt
+PROJECT DESCRIPTION:
+{{chunk:guide}}
+TECHNICAL PLAN:
+{{chunk:technical_plan}}
+{{chunk:rust_gen}}
+Application entry:
+~~~~~~~~~
+{{chunk:main_fn}}
+~~~~~~~~~
+{{chunk:stub}}
+Function: handle_clean
+```

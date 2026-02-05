@@ -1,8 +1,8 @@
 {
-  description = "Complix Next Rust CLI project";
+  description = "Complix: A build system and compiler for LLM-assisted software development";
 
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-25.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
@@ -10,38 +10,55 @@
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs { inherit system; };
-        projectName = "complix";
-        projectVersion = "0.1.0";
-
+        
         complixPackage = pkgs.rustPlatform.buildRustPackage {
-          pname = projectName;
-          version = projectVersion;
+          pname = "complix";
+          version = "0.1.0";
           src = ./.;
+
           cargoLock = {
             lockFile = ./Cargo.lock;
           };
-          buildInputs = [ ];
-          nativeBuildInputs = [ ];
+
+          nativeBuildInputs = [
+            pkgs.pkg-config
+          ];
+
+          buildInputs = [
+            pkgs.openssl
+          ];
+
+          doCheck = true;
         };
       in
       {
         packages.default = complixPackage;
         packages.complix = complixPackage;
 
+        apps.default = {
+          type = "app";
+          program = "${complixPackage}/bin/complix";
+        };
+
         apps.complix = {
           type = "app";
-          program = "${complixPackage}/bin/${projectName}";
+          program = "${complixPackage}/bin/complix";
         };
-        apps.default = self.apps.${system}.complix;
 
         devShells.default = pkgs.mkShell {
-          buildInputs = with pkgs; [
-            rustc
-            cargo
-            rustfmt
-            clippy
-            rust-analyzer
+          buildInputs = [
+            pkgs.cargo
+            pkgs.rustc
+            pkgs.rust-analyzer
+            pkgs.clippy
+            pkgs.rustfmt
+            pkgs.pkg-config
+            pkgs.openssl
           ];
+
+          shellHook = ''
+            export RUST_LOG=info
+          '';
         };
       }
     );
