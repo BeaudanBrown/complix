@@ -5,7 +5,7 @@ TECHNICAL PLAN:
 {{chunk:technical_plan}}
 {{chunk:rust_gen}}
 Your plan:
-Implement the main function with CLI argument parsing, printing of help/use information and calling of handlers for the different cli options. You should NOT implement the handlers, just assume they exist in whatever form you think most appropriate, and do NOT implement the argument struct for each of these helpers, assume that exists as well.
+Implement the main function with CLI argument parsing, printing of help/use information and calling of handlers for the different cli options. You should NOT implement the handlers, just assume they exist in whatever form you think most appropriate, and do NOT implement the argument struct for each of these helpers, assume that exists as well. These handlers should be async.
 ```
 
 ```cplx id=main_use kind=prompt
@@ -14,9 +14,22 @@ TECHNICAL PLAN:
 {{chunk:rust_gen}}
 Existing code:
 {{chunk:handle_build}}
+{{chunk:handle_watch}}
+{{chunk:handle_clean}}
+{{chunk:load_project_config}}
+{{chunk:scan_and_parse_specs}}
+{{chunk:build_dependency_graph}}
+{{chunk:validate_graph_topology}}
+{{chunk:load_persistent_store}}
+{{chunk:compute_node_hashes}}
+{{chunk:identify_dirty_nodes}}
+{{chunk:execute_graph_nodes}}
+{{chunk:write_output_artifacts}}
+{{chunk:save_persistent_store}}
 {{chunk:main_fn}}
 Your plan:
 Your task is to scan the existing code and output ONLY the top level "use" calls required to run the code. Do NOT include any data structures.
+Example: use std::collections::HashMap;
 ```
 
 ```cplx id=main_file kind=stitch target=src/main.rs

@@ -1,6 +1,6 @@
 ```cplx id=full_fn kind=literal
 Your plan:
-Implement ONLY the specified function from the call context. You should delegate any complicated steps to other functions with clear logical isolation and ALSO implement those functions. Don't define any extra data structures you require to implement this, just utilise the ones provided above.
+Implement ONLY the specified function from the call context. If this function would benefit from having sub functions, you should ALSO implement those functions. Don't define any extra data structures you require to implement this, just utilise the ones provided above.
 ```
 
 ```cplx id=single_fn kind=literal

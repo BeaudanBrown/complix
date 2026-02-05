@@ -32,23 +32,18 @@
         };
       in
       {
-        packages.default = complixPackage;
         packages.complix = complixPackage;
+        packages.default = complixPackage;
 
-        apps.default = {
-          type = "app";
-          program = "${complixPackage}/bin/complix";
+        apps.complix = flake-utils.lib.mkApp {
+          drv = complixPackage;
         };
-
-        apps.complix = {
-          type = "app";
-          program = "${complixPackage}/bin/complix";
-        };
+        apps.default = self.apps.${system}.complix;
 
         devShells.default = pkgs.mkShell {
           buildInputs = [
-            pkgs.cargo
             pkgs.rustc
+            pkgs.cargo
             pkgs.rust-analyzer
             pkgs.clippy
             pkgs.rustfmt

@@ -4,6 +4,7 @@ PROJECT DESCRIPTION:
 TECHNICAL PLAN:
 {{chunk:technical_plan}}
 {{chunk:handle_build_plan}}
+{{chunk:main_fn}}
 {{chunk:rust_gen}}
 You should implement ONLY the data structure definitions required to implement the handle_build plan above.
 Ensure that the appropriate #[derive...] macros are present
@@ -60,9 +61,10 @@ Call context: handle_build
 {{chunk:handle_build}}
 ~~~~~~~~~
 {{chunk:handle_build_structs}}
-{{chunk:full_fn}}
+{{chunk:single_fn}}
 Function to implement: load_project_config.
 The api key should load COMPLIX_API_KEY from env
+The api url should load COMPLIX_API_URL from env
 The default model should be gemini-3-flash-preview
 ```
 
@@ -79,6 +81,12 @@ Call context: handle_build
 {{chunk:handle_build_structs}}
 {{chunk:full_fn}}
 Function to implement: scan_and_parse_specs.
+Relevant types:
+pulldown_cmark::Event
+Start(Tag<'a>)
+End(TagEnd)
+Text(CowStr<'a>)
+Code(CowStr<'a>)
 ```
 
 ```cplx id=build_dependency_graph kind=prompt
@@ -95,6 +103,7 @@ Call context: handle_build
 {{chunk:full_fn}}
 Function to implement: build_dependency_graph.
 The content is stored in the chunk, NOT in the chunk kind.
+Make sure you store the deps temporarily to avoid borrow conflict issues
 ```
 
 ```cplx id=validate_graph_topology kind=prompt
@@ -110,7 +119,7 @@ Call context: handle_build
 {{chunk:handle_build_structs}}
 {{chunk:full_fn}}
 Function to implement: validate_graph_topology.
-Useful 
+Relevant types:
 pub fn toposort<G>(g: G, space: Option<&mut DfsSpace<G::NodeId, G::Map>>) -> Result<Vec<G::NodeId>, Cycle<G::NodeId>>
 where
 G: IntoNeighborsDirected + IntoNodeIdentifiers + Visitable,
@@ -145,6 +154,7 @@ Call context: handle_build
 {{chunk:full_fn}}
 Function to implement: compute_node_hashes.
 Note: getting the chunk from the graph will return an option.
+Note: Make sure to provide type annotations for hashmaps
 ```
 
 ```cplx id=identify_dirty_nodes kind=prompt
@@ -160,6 +170,9 @@ Call context: handle_build
 {{chunk:handle_build_structs}}
 {{chunk:full_fn}}
 Function to implement: identify_dirty_nodes.
+here is a relevant function def
+impl<E, Ix> Iterator for Neighbors<'_, E, Ix>
+fn next(&mut self) -> Option<NodeIndex<Ix>>
 ```
 
 ```cplx id=execute_graph_nodes kind=prompt
@@ -213,7 +226,7 @@ Here is the technical plan for the `handle_build` function within the Complix bu
 
 ### `handle_build` Execution Flow
 
-The build process is designed as a linear pipeline that transforms raw specification files into realized output artifacts. The function will orchestrate the following stages:
+The build process is designed as a linear pipeline that transforms raw specification files into realized output artifacts. This will be an async function The function will orchestrate the following stages:
 
 1.  **Configuration & Environment Setup**:
     Initialize the build context by verifying the existence of the specification directory and creating the output directory if it doesn't exist. Load project-level configuration (e.g., API keys, default model settings) from a config file or environment variables.

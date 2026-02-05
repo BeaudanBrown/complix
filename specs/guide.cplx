@@ -7,6 +7,7 @@ Requirements:
 - Do not restate or re-emit code that is already present in the input.
 - Do not change field names or types once defined in the provided context.
 - Do not add new options or commands beyond the specified set.
+- Do NOT wrap your output in fences with backticks.
 ```
 
 ```cplx id=guide kind=literal
