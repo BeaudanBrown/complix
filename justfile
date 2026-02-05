@@ -1,5 +1,5 @@
 regen:
-  COMPLIX_DEBUG=1 ./out/result/bin/complix build --max-tokens 10000
+  COMPLIX_DEBUG=1 ./out/result/bin/complix build --max-tokens 20000
 
 [working-directory: "out"]
 build args='':
