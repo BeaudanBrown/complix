@@ -9,29 +9,9 @@ TECHNICAL PLAN:
 You should implement ONLY the data structure definitions required to implement the handle_build plan above.
 Ensure that the appropriate #[derive...] macros are present
 Ensure that the api endpoint can be configured for the project.
-```
-
-```cplx id=handle_build_structs_old kind=prompt
-PROJECT DESCRIPTION:
-{{chunk:guide}}
-TECHNICAL PLAN:
-{{chunk:technical_plan}}
-{{chunk:rust_gen}}
-Application entry:
-~~~~~~~~~
-{{chunk:handle_build}}
-{{chunk:load_project_config}}
-{{chunk:scan_and_parse_specs}}
-{{chunk:build_dependency_graph}}
-{{chunk:validate_graph_topology}}
-{{chunk:load_persistent_store}}
-{{chunk:compute_node_hashes}}
-{{chunk:identify_dirty_nodes}}
-{{chunk:execute_graph_nodes}}
-{{chunk:write_output_artifacts}}
-{{chunk:save_persistent_store}}
-~~~~~~~~~
-{{chunk:define_structs}}
+ProjectConfig must include: api_key, api_base_url, default_model, default_temperature, specs_dir, out_dir, cache_dir, debug (bool), and max_tokens (Option<u32>).
+PromptConfig must have model as Option<String> (not String) so the project default is used when the chunk doesn't specify one.
+The PromptConfig should include max_tokens (Option<u32>).
 ```
 
 ```cplx id=handle_build kind=prompt
@@ -63,9 +43,11 @@ Call context: handle_build
 {{chunk:handle_build_structs}}
 {{chunk:single_fn}}
 Function to implement: load_project_config.
-The api key should load COMPLIX_API_KEY from env
-The api url should load COMPLIX_API_URL from env
-The default model should be gemini-3-flash-preview
+The api key should load COMPLIX_API_KEY from env. If not set, also try LITELLM_API_KEY as a fallback.
+The api url should load COMPLIX_API_URL from env. If not set, also try LITELLM_API_BASE as a fallback. The default if neither is set should be "https://api.openai.com/v1".
+The default model should be gemini-3-flash-preview.
+The ProjectConfig should include a `debug` field (bool). It should be true if the BuildArgs --debug flag is set OR if the COMPLIX_DEBUG environment variable is set to "1".
+If max_tokens is provided via BuildArgs, store it in ProjectConfig as well (add an optional max_tokens field).
 ```
 
 ```cplx id=scan_and_parse_specs kind=prompt
@@ -81,6 +63,10 @@ Call context: handle_build
 {{chunk:handle_build_structs}}
 {{chunk:full_fn}}
 Function to implement: scan_and_parse_specs.
+IMPORTANT: The .cplx file format uses fenced code blocks where the info-string starts with the literal word "cplx" (NOT "StartChunk"). For example: ```cplx id=main kind=prompt target=src/main.rs
+The parser must match info-strings that start with "cplx" to identify chunk blocks.
+The function must scan the directory RECURSIVELY (including subdirectories).
+When parsing chunk info, do NOT hardcode a default model name for prompt chunks. Leave the model field in PromptConfig as None (make it Option<String>) so that the project-level default_model is used at execution time.
 Relevant types:
 pulldown_cmark::Event
 Start(Tag<'a>)
@@ -103,7 +89,8 @@ Call context: handle_build
 {{chunk:full_fn}}
 Function to implement: build_dependency_graph.
 The content is stored in the chunk, NOT in the chunk kind.
-Make sure you store the deps temporarily to avoid borrow conflict issues
+Make sure you store the deps temporarily to avoid borrow conflict issues.
+IMPORTANT: Detect and return an error if duplicate chunk IDs are found. Before inserting a node into the graph, check if the id already exists in id_to_node and return an error like "Duplicate chunk ID: {id}" if so.
 ```
 
 ```cplx id=validate_graph_topology kind=prompt
@@ -155,6 +142,8 @@ Call context: handle_build
 Function to implement: compute_node_hashes.
 Note: getting the chunk from the graph will return an option.
 Note: Make sure to provide type annotations for hashmaps
+IMPORTANT: Use sha2::Sha256 (from the sha2 crate) for hashing, NOT std::collections::hash_map::DefaultHasher which is non-deterministic across Rust versions.
+Use sha2::Digest trait, create a Sha256::new() hasher, call .update() with bytes, and format the final hash as a hex string.
 ```
 
 ```cplx id=identify_dirty_nodes kind=prompt
@@ -188,7 +177,9 @@ Call context: handle_build
 {{chunk:handle_build_structs}}
 {{chunk:full_fn}}
 Function to implement: execute_graph_nodes.
-The chunk config should be type ChunkConfig
+The chunk config should be type PromptConfig (the struct defined in handle_build_structs).
+IMPORTANT: After receiving LLM output for Prompt chunks, strip any leading/trailing markdown code fences from the response. Specifically, if the response starts with a line like ```rust or ```toml or ``` (triple backticks with optional language tag), remove that opening fence line and the closing ``` line. This ensures clean code output.
+Also: the function should print progress messages showing which chunk is being processed (e.g. "Processing chunk: {id}...").
 ```
 
 ```cplx id=write_output_artifacts kind=prompt

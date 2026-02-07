@@ -6,6 +6,9 @@ TECHNICAL PLAN:
 {{chunk:rust_gen}}
 Your plan:
 Implement the main function with CLI argument parsing, printing of help/use information and calling of handlers for the different cli options. You should NOT implement the handlers, just assume they exist in whatever form you think most appropriate, and do NOT implement the argument struct for each of these helpers, assume that exists as well. These handlers should be async.
+The BuildArgs struct MUST include a --max-tokens optional argument (Option<u32>) that allows the user to override the maximum token count for LLM calls.
+The BuildArgs struct MUST include a --debug flag (bool) that enables verbose debug output.
+Also check for COMPLIX_DEBUG=1 environment variable as an alternative way to enable debug mode.
 ```
 
 ```cplx id=main_use kind=prompt
@@ -29,6 +32,7 @@ Existing code:
 {{chunk:main_fn}}
 Your plan:
 Your task is to scan the existing code and output ONLY the top level "use" calls required to run the code. Do NOT include any data structures.
+Make sure to include use sha2::{Sha256, Digest}; if the code uses sha2 for hashing.
 Example: use std::collections::HashMap;
 ```
 

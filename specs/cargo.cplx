@@ -1,18 +1,3 @@
-```cplx id=v3-cargo kind=prompt
-PROJECT DESCRIPTION:
-{{chunk:guide}}
-TECHNICAL PLAN:
-{{chunk:technical_plan}}
-MAIN FILE:
-{{chunk:main_file}}
-Your plan:
-Generate a Cargo.toml file for the "Complix Next" Rust CLI project.
-
-Requirements:
-- Return ONLY valid toml (no markdown fences, no explanations).
-- Include all the crates required to run the code defined above.
-```
-
 ```cplx id=cargo kind=literal target=Cargo.toml
 [package]
 name = "complix"
@@ -30,6 +15,7 @@ tokio = { version = "1.35", features = ["full"] }
 reqwest = { version = "0.13", features = ["json"] }
 regex = "1.10"
 anyhow = "1.0"
+sha2 = "0.10"
 
 [[bin]]
 name = "complix"
