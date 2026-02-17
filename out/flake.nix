@@ -1,59 +1,46 @@
 {
-  description = "Complix: A build system and compiler for LLM-assisted software development";
+  description = "Complix - deterministic build system for LLM-assisted development";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-25.11";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     flake-utils.url = "github:numtide/flake-utils";
   };
 
-  outputs = { self, nixpkgs, flake-utils, ... }:
+  outputs = { self, nixpkgs, rust-overlay, flake-utils }:
     flake-utils.lib.eachDefaultSystem (system:
       let
-        pkgs = import nixpkgs { inherit system; };
-        
-        complixPackage = pkgs.rustPlatform.buildRustPackage {
-          pname = "complix";
-          version = "0.1.0";
-          src = ./.;
-
-          cargoLock = {
-            lockFile = ./Cargo.lock;
-          };
-
-          nativeBuildInputs = [
-            pkgs.pkg-config
-          ];
-
-          buildInputs = [
-            pkgs.openssl
-          ];
-
-          doCheck = true;
+        overlays = [ (import rust-overlay) ];
+        pkgs = import nixpkgs {
+          inherit system overlays;
+        };
+        rustToolchain = pkgs.rust-bin.stable.latest.default.override {
+          extensions = [ "rust-src" "rust-analyzer" "clippy" "rustfmt" ];
         };
       in
       {
-        packages.complix = complixPackage;
-        packages.default = complixPackage;
-
-        apps.complix = flake-utils.lib.mkApp {
-          drv = complixPackage;
-        };
-        apps.default = self.apps.${system}.complix;
-
         devShells.default = pkgs.mkShell {
           buildInputs = [
-            pkgs.rustc
-            pkgs.cargo
-            pkgs.rust-analyzer
-            pkgs.clippy
-            pkgs.rustfmt
+            rustToolchain
             pkgs.pkg-config
             pkgs.openssl
           ];
 
-          shellHook = ''
-            export RUST_LOG=info
-          '';
+          env = {
+            RUST_BACKTRACE = "1";
+          };
+        };
+
+        packages.default = pkgs.rustPlatform.buildRustPackage {
+          pname = "complix";
+          version = "0.1.0";
+          src = ./.;
+          cargoLock.lockFile = ./Cargo.lock;
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [ pkgs.openssl ];
         };
       }
     );

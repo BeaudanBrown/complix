@@ -71,7 +71,6 @@ Example task record:
 ```json
 {
   "task_id": "rust::src/parser.rs::parse_cplx",
-  "kind": "impl_function",
   "owner_file": "src/parser.rs",
   "symbol": "parse_cplx",
   "signature": "fn parse_cplx(input: &str) -> Result<Vec<Chunk>>",
