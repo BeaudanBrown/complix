@@ -1,0 +1,125 @@
+# Parser Module (`parser.rs`)
+
+The parser scans `.cplx` files, extracts chunks from fenced code blocks, parses
+info strings, detects dependencies, and performs duplicate ID detection.
+
+## Dependencies Context
+
+These are the types and errors this module uses:
+
+```cplx id=parser_deps kind=literal
+The parser module imports and uses these types from sibling modules:
+
+From `crate::errors::ComplixError`:
+- `ParseError { file: PathBuf, message: String }` — malformed .cplx file
+- `DuplicateChunkId { id: String, file1: String, file2: String }` — duplicate IDs
+- `MissingAttribute { chunk_id: String, attribute: String }` — missing required attr
+- `IoError(#[from] std::io::Error)` — filesystem errors
+
+From `crate::types`:
+- `Chunk { id: String, kind: ChunkKind, target: Option<PathBuf>, raw_template: String, config: ChunkConfig, dependencies: Vec<String> }`
+- `ChunkKind` enum: `Literal`, `Prompt`
+- `ChunkConfig { model: Option<String>, temperature: Option<f32> }` — derives Default
+
+External crates used:
+- `regex::Regex` for dependency extraction using pattern: \{\{chunk:([a-zA-Z0-9_.:-]+)\}\}
+- `walkdir::WalkDir` for recursive directory scanning with `sort_by_file_name()`
+- `pulldown_cmark` (v0.13) for markdown parsing: `Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(...)))`, `Event::Text(...)`, `Event::End(TagEnd::CodeBlock)`
+
+The Complix template reference syntax uses double curly braces around "chunk:ID". For example, to reference a chunk named "foo", you write two opening braces, then "chunk:foo", then two closing braces.
+```
+
+## Parser Implementation
+
+```cplx id=parser_rs kind=prompt target=src/parser.rs
+Write the complete Rust source file `parser.rs` for the Complix build system. This module handles `.cplx` file scanning, info-string parsing, and chunk extraction.
+
+Use EXACTLY these imports at the top:
+
+use crate::errors::ComplixError;
+use crate::types::{Chunk, ChunkConfig, ChunkKind};
+use regex::Regex;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
+
+The module needs these components in order:
+
+### 1. Internal struct `ParsedAttributes`
+A private `#[derive(Debug)]` struct with fields: `id: String`, `kind: ChunkKind`, `target: Option<PathBuf>`, `model: Option<String>`, `temperature: Option<f32>`.
+
+### 2. `pub fn scan_spec_files(dir: &Path) -> Result<Vec<PathBuf>, ComplixError>`
+- Uses `WalkDir::new(dir).sort_by_file_name()` for deterministic ordering
+- Filters to files with `.cplx` extension
+- Maps walkdir errors to `ComplixError::IoError(e.into())`
+- Returns sorted list of paths
+
+### 3. `fn tokenize_info_string(info: &str) -> Vec<String>`
+- Private function that splits on whitespace but respects double-quoted values
+- Tracks `in_quotes: bool`, toggles on `'"'`
+- On space/tab when not in quotes: push current token if non-empty using `std::mem::take`
+- Pushes the `"` characters into the token (they get stripped later in parse_info_string)
+
+### 4. `fn parse_info_string(info: &str, file: &Path) -> Result<ParsedAttributes, ComplixError>`
+- Private function that parses the cplx info string
+- Defines a closure `make_err` that creates `ComplixError::ParseError { file, message }`
+- Calls `tokenize_info_string`, skips leading "cplx" token
+- Parses `key=value` pairs into a HashMap; strips surrounding double quotes from values (check starts_with/ends_with `"` and len >= 2)
+- Returns `ParseError` (via make_err) for non-key=value tokens (no `=` found)
+- Extracts required `id` (returns `MissingAttribute` with chunk_id="<unknown>" if missing)
+- Extracts required `kind` (returns `MissingAttribute` if missing, `ParseError` via make_err if not "literal"/"prompt")
+- Extracts optional `target` (as PathBuf), `model` (as cloned String), `temp` (parsed to f32, `ParseError` on invalid float)
+- Returns `ParsedAttributes`
+
+### 5. `pub fn parse_cplx_file(path: &Path) -> Result<Vec<Chunk>, ComplixError>`
+- Reads file to string, creates `pulldown_cmark::Parser::new_ext(&source, Options::all())`
+- Uses inline `use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};`
+- Creates dependency regex: `Regex::new(r"\{\{chunk:([a-zA-Z0-9_.:-]+)\}\}")`
+- Tracks state: `in_cplx_block: bool`, `current_attrs: Option<ParsedAttributes>`, `content_buf: String`
+- On `Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref info)))`: trim info, if starts with "cplx", parse info string, set in_cplx_block=true, clear content_buf. On parse error, return Err immediately.
+- On `Event::Text(ref text)` when in_cplx_block: push_str to content_buf
+- On `Event::End(TagEnd::CodeBlock)` when in_cplx_block: take current_attrs, extract dependencies from content_buf using regex captures_iter (map cap[1].to_string()), build Chunk (with content_buf.clone() as raw_template), push to results, set in_cplx_block=false, clear content_buf
+- Returns Vec<Chunk>
+
+### 6. `pub fn parse_all_specs(dir: &Path) -> Result<Vec<Chunk>, ComplixError>`
+- Calls `scan_spec_files`, then `parse_cplx_file` for each file
+- Tracks `HashMap<String, String>` of chunk_id -> file.display().to_string() for duplicate detection
+- On finding existing id in map: return `DuplicateChunkId { id, file1: prev_file.clone(), file2: current_file }`
+- Returns Vec of all chunks
+
+### 7. Tests module (`#[cfg(test)] mod tests`)
+
+```rust
+use super::*;
+use std::fs;
+use std::io::Write;
+```
+
+Helper: `fn make_temp_specs(files: &[(&str, &str)]) -> tempfile::TempDir`
+- Creates temp dir, for each (name, content): create parent dirs, write file
+
+Tests:
+- `test_scan_finds_cplx_files`: creates a.cplx, sub/b.cplx, readme.md; asserts 2 found, ends_with checks
+- `test_scan_empty_dir`: empty dir returns empty vec
+- `test_parse_info_string_basic`: "cplx id=foo kind=literal" -> id=foo, kind=Literal, no target/model/temp
+- `test_parse_info_string_all_attrs`: info string with id=gen, kind=prompt, target="src/my file.rs" (quoted with space in path), model=gpt-4o, temp=0.7. Use a raw string r#"cplx id=gen kind=prompt target="src/my file.rs" model=gpt-4o temp=0.7"#. Verify all fields including PathBuf::from("src/my file.rs") and f32 epsilon check for 0.7.
+- `test_parse_info_string_missing_id`: "cplx kind=literal" -> MissingAttribute where attribute == "id"
+- `test_parse_info_string_missing_kind`: "cplx id=foo" -> MissingAttribute where attribute == "kind"
+- `test_parse_info_string_invalid_kind`: "cplx id=foo kind=magic" -> ParseError
+
+For the file-parsing tests, construct markdown content as string literals with cplx fenced code blocks. The fenced code block format is: line starting with triple-backtick followed by "cplx id=... kind=...", then content lines, then a closing triple-backtick line.
+
+- `test_parse_cplx_file_single_literal`: File content has one cplx block with id=schema, kind=literal, content "CREATE TABLE users (id INT);\n". Verify: 1 chunk, id="schema", kind=Literal, content contains "CREATE TABLE", empty dependencies.
+
+- `test_parse_cplx_file_with_dependencies`: File with two cplx blocks. First: id=base kind=literal with "some base content". Second: id=derived kind=prompt target=out.rs with content that includes the Complix template reference pattern referencing "base" and "other" (i.e., the content string contains the double-brace chunk:base double-brace and double-brace chunk:other double-brace patterns). Verify: 2 chunks, second has id="derived", kind=Prompt, target=Some("out.rs"), dependencies=vec!["base", "other"].
+
+- `test_parse_cplx_file_ignores_non_cplx_blocks`: File with a regular "rust" code block and a cplx block. Only 1 chunk extracted (the cplx one, id="real").
+
+- `test_parse_all_specs_multiple_files`: Two .cplx files with distinct chunk IDs, returns 2 chunks total.
+- `test_parse_all_specs_duplicate_id`: Two .cplx files both defining id=dup, returns DuplicateChunkId error with id=="dup".
+
+Context about the types and errors available:
+{{chunk:parser_deps}}
+
+Output ONLY the raw Rust source code. No markdown fences, no explanation.
+```

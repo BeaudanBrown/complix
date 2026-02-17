@@ -1,0 +1,98 @@
+# Graph Module (`graph.rs`)
+
+DAG construction, cycle detection, validation, and depth-level computation
+for the Complix dependency graph.
+
+## Graph Dependencies Context
+
+```cplx id=graph_deps kind=literal
+The graph module imports and uses these types from sibling modules:
+
+From `crate::errors::ComplixError`:
+- `DanglingReference { from: String, to: String }` — chunk references non-existent chunk
+- `GraphCycle { chunk_id: String }` — cycle detected in dependency graph
+
+From `crate::types`:
+- `Chunk { id: String, kind: ChunkKind, target: Option<PathBuf>, raw_template: String, config: ChunkConfig, dependencies: Vec<String> }`
+- `ChunkKind` enum: `Literal`, `Prompt`
+- `ChunkConfig { model: Option<String>, temperature: Option<f32> }` — derives Default
+
+External crates used:
+- `petgraph::algo::toposort` for topological sorting and cycle detection
+- `petgraph::graph::{DiGraph, NodeIndex}` for directed graph
+- `petgraph::Direction` for neighbor traversal
+- `std::collections::HashMap`
+```
+
+## Graph Implementation
+
+```cplx id=graph_rs kind=prompt target=src/graph.rs
+Write the complete Rust source file `graph.rs` for the Complix build system. This module handles DAG construction, cycle detection, validation, and depth-level computation.
+
+Use EXACTLY these imports at the top:
+```rust
+use crate::errors::ComplixError;
+use crate::types::Chunk;
+use petgraph::algo::toposort;
+use petgraph::graph::{DiGraph, NodeIndex};
+use std::collections::HashMap;
+```
+
+The module needs these components in order:
+
+### 1. `pub fn build_graph(chunks: Vec<Chunk>) -> Result<(DiGraph<Chunk, ()>, HashMap<String, NodeIndex>), ComplixError>`
+- Two-pass approach:
+  - Pass 1: Add all chunks as nodes to the graph, build `id_to_node: HashMap<String, NodeIndex>`
+  - Pass 2: For each chunk, iterate its `dependencies` vec. Look up each dep_id in id_to_node. If not found, return `DanglingReference { from: chunk_id, to: dep_id }`. Collect edges as `(dep_idx, chunk_idx)` — edge direction is FROM dependency TO dependent (data flow direction).
+- Add all collected edges to the graph after the scan
+- Return `(graph, id_to_node)`
+
+### 2. `pub fn validate_graph(graph: &DiGraph<Chunk, ()>) -> Result<Vec<NodeIndex>, ComplixError>`
+- Uses `petgraph::algo::toposort(graph, None)`
+- On success: returns the topological order `Vec<NodeIndex>`
+- On error: extracts `cycle.node_id()`, gets `graph[node_idx].id.clone()`, returns `GraphCycle { chunk_id }`
+
+### 3. `pub fn compute_depth_levels(graph: &DiGraph<Chunk, ()>, topo_order: &[NodeIndex]) -> Vec<Vec<NodeIndex>>`
+- Uses `petgraph::Direction` (import inside function body)
+- Maintains `depth_map: HashMap<NodeIndex, usize>` and `max_depth: usize = 0`
+- For each node in topo_order: depth = max(depth of all Incoming predecessors) + 1, or 0 if no predecessors
+  - Gets predecessors via `graph.neighbors_directed(node, Direction::Incoming)`
+  - Expects predecessors to already be in depth_map (panic with message if not)
+- If depth_map is empty, return empty Vec
+- Creates `levels: Vec<Vec<NodeIndex>>` of size `max_depth + 1`, groups nodes by depth
+- Returns levels (nodes within each level maintain topo_order ordering)
+
+### 4. Tests module (`#[cfg(test)] mod tests`)
+Include these imports and helpers:
+```rust
+use super::*;
+use crate::types::{ChunkConfig, ChunkKind};
+use std::path::PathBuf;
+```
+
+Helper functions:
+- `fn make_chunk(id: &str, kind: ChunkKind, deps: &[&str]) -> Chunk` — creates Chunk with raw_template = `format!("content of {id}")`, default config, no target
+- `fn literal(id: &str, deps: &[&str]) -> Chunk` — calls make_chunk with Literal
+- `fn prompt(id: &str, deps: &[&str], target: Option<&str>) -> Chunk` — calls make_chunk with Prompt, sets target
+
+Tests:
+- `test_build_graph_simple_linear`: A->B->C, 3 nodes, 2 edges, verify edge existence
+- `test_build_graph_diamond`: A->B, A->C, B->D, C->D, 4 nodes, 4 edges
+- `test_build_graph_no_dependencies`: A and B independent, 2 nodes, 0 edges
+- `test_build_graph_dangling_reference`: A depends on "nonexistent", returns DanglingReference with correct from/to
+- `test_validate_graph_acyclic`: Linear A->B->C, validates successfully, topo order has 3 nodes
+- `test_validate_graph_cycle`: Manually construct graph with a->b->a cycle, returns GraphCycle
+- `test_validate_graph_self_loop`: Node a with edge to itself, returns GraphCycle
+- `test_depth_levels_linear`: A->B->C = 3 levels, one node each
+- `test_depth_levels_diamond`: A->B,C B,C->D = 3 levels, level 1 has 2 nodes
+- `test_depth_levels_independent_roots`: A,B->C = 2 levels, level 0 has A and B
+- `test_depth_levels_empty_graph`: empty graph returns empty levels
+- `test_depth_levels_single_node`: single node = 1 level
+- `test_depth_levels_wide_tree`: root->[A,B,C,D] = 2 levels, level 1 has 4 nodes
+- `test_full_pipeline_with_prompt_chunks`: schema(literal) -> model_code(prompt,target) -> api_code(prompt,target,also depends on schema), verify 3 levels
+
+Context about the types and errors available:
+{{chunk:graph_deps}}
+
+Output ONLY the raw Rust source code. No markdown fences, no explanation.
+```

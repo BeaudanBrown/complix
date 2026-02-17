@@ -1,0 +1,141 @@
+# Executor Module (`executor.rs`)
+
+Template resolution, LLM API calls, response sanitization, and parallel depth-level execution.
+
+## Executor Dependencies Context
+
+```cplx id=executor_deps kind=literal
+The executor module imports and uses these types from sibling modules:
+
+From `crate::errors::ComplixError`:
+- `StoreError { message: String }` — missing chunk output or task join error
+- `LlmError { status: u16, body: String }` — LLM API failure
+
+From `crate::types`:
+- `BuildStore` — has `nodes: HashMap<String, NodeState>`, methods: `new()`, `get(id) -> Option<&NodeState>`, `set(id, state)`, derives Clone
+- `Chunk { id: String, kind: ChunkKind, target: Option<PathBuf>, raw_template: String, config: ChunkConfig, dependencies: Vec<String> }` — derives Clone
+- `ChunkKind` enum: `Literal`, `Prompt`
+- `ChunkConfig { model: Option<String>, temperature: Option<f32> }`
+- `NodeState { input_hash: String, output_content: String, last_updated: DateTime<Utc> }`
+- `ProjectConfig { api_key: String, api_base: String, default_model: String, default_temperature: f32, specs_dir: PathBuf, out_dir: PathBuf, cache_dir: PathBuf }` — derives Clone
+
+External crates used:
+- `chrono::Utc` for timestamps
+- `petgraph::graph::{DiGraph, NodeIndex}`
+- `regex::Regex` for template reference matching (pattern: \{\{chunk:([a-zA-Z0-9_.:-]+)\}\})
+- `reqwest::Client` for HTTP requests
+- `serde_json` for JSON request/response bodies
+- `tokio::task::JoinSet` for concurrent execution
+- `tracing` for logging at debug/info/error/trace levels
+
+The Complix template reference syntax uses double curly braces around "chunk:ID". The resolve_template function finds these references and replaces them with the stored output of the referenced chunk.
+```
+
+## Executor Implementation
+
+```cplx id=executor_rs kind=prompt target=src/executor.rs
+Write the complete Rust source file `executor.rs` for the Complix build system. This module handles template resolution, LLM API calls, response sanitization, and parallel depth-level execution.
+
+Use EXACTLY these imports at the top:
+
+use crate::errors::ComplixError;
+use crate::types::{BuildStore, Chunk, ChunkKind, NodeState, ProjectConfig};
+use chrono::Utc;
+use petgraph::graph::{DiGraph, NodeIndex};
+use regex::Regex;
+use std::collections::{HashMap, HashSet};
+
+The module needs these components in order:
+
+### 1. `pub fn resolve_template(template: &str, store: &BuildStore) -> Result<String, ComplixError>`
+- Regex: `r"\{\{chunk:([a-zA-Z0-9_.:-]+)\}\}"`
+- Collect all matches as `Vec<(String, String)>` of (full_match, chunk_id) first
+- For each match: look up `store.get(&chunk_id)`, return `StoreError` if None (message: "template references chunk 'X' but it has no output in the store")
+- Replace each placeholder with `node_state.output_content` using `result.replace(&placeholder, ...)`
+- Return the fully resolved string
+
+### 2. `pub fn sanitize_llm_response(response: &str) -> String`
+- Trim leading/trailing whitespace
+- Split into lines; if fewer than 2 lines, return trimmed
+- Check first line (trimmed): is an opening fence if starts with triple-backtick and remaining chars after the three backticks are all alphanumeric, '_', or '-'
+- Check last line (trimmed): is a closing fence if it equals exactly triple-backtick (three backtick characters, nothing else)
+- If both conditions met: join `lines[1..lines.len()-1]` with "\n" and return
+- Otherwise: return trimmed string
+
+### 3. `pub async fn call_llm(prompt: &str, config: &crate::types::ChunkConfig, project: &ProjectConfig) -> Result<String, ComplixError>`
+- Resolve model: `config.model.as_deref().unwrap_or(&project.default_model)`
+- Resolve temperature: `config.temperature.unwrap_or(project.default_temperature)`
+- URL: `format!("{}/v1/chat/completions", project.api_base.trim_end_matches('/'))`
+- Build JSON body with `serde_json::json!` containing model, temperature, messages array with single user role message
+- `tracing::debug!` the request URL/model/temp; `tracing::trace!` the full body (pretty printed)
+- Use `reqwest::Client::new()` to POST with "Content-Type: application/json" and "Authorization: Bearer {api_key}" headers
+- Map reqwest send errors to `LlmError` (extract status with `.status().map(|s| s.as_u16()).unwrap_or(0)`)
+- If response status is not success: read body text (or "<unreadable>"), `tracing::error!`, return `LlmError`
+- Parse response as `serde_json::Value` via `.json().await`; `tracing::trace!` the response
+- Extract `choices[0].message.content` as str, return `LlmError` if missing (include truncated response in error body)
+- Apply `sanitize_llm_response`, `tracing::debug!` byte count, return
+
+### 4. `pub async fn execute_build(graph: &DiGraph<Chunk, ()>, depth_levels: &[Vec<NodeIndex>], dirty_nodes: &HashSet<NodeIndex>, mut store: BuildStore, current_hashes: &HashMap<String, String>, project_config: &ProjectConfig) -> Result<BuildStore, ComplixError>`
+- For each (depth, level) in depth_levels.iter().enumerate():
+  - Filter to dirty nodes at this level: `level.iter().filter(|n| dirty_nodes.contains(n)).collect::<Vec<_>>()`
+  - If none dirty: `tracing::debug!("depth {depth}: all {} nodes cached", level.len())`, continue
+  - Collect dirty IDs for logging, `tracing::info!("executing depth {depth}: {:?}", dirty_ids)`
+  - Create `tokio::task::JoinSet::new()`
+  - For each dirty node: clone chunk from `graph[node_idx]`, clone store snapshot, clone project_config; spawn async task that:
+    - Calls `resolve_template(&chunk.raw_template, &store_snapshot)?`
+    - For Literal: output = resolved string, `tracing::debug!("resolved literal chunk '{}'", chunk.id)`
+    - For Prompt: `tracing::info!("calling LLM for chunk '{}' (model: {})", ...)`, call `call_llm(&resolved, &chunk.config, &project).await?`, output = result
+    - Returns `Ok::<(String, String), ComplixError>((chunk.id.clone(), output))`
+  - Loop `while let Some(result) = join_set.join_next().await`:
+    - Map JoinError to `StoreError { message: format!("task join error: {e}") }`
+    - Then `.map_err(|e: ComplixError| e)?` on inner result
+    - Get hash from current_hashes.get(&chunk_id).cloned().unwrap_or_default()
+    - `store.set(chunk_id, NodeState { input_hash, output_content: output, last_updated: Utc::now() })`
+- Return Ok(store)
+
+### 5. Tests module (`#[cfg(test)] mod tests`)
+
+use super::*;
+use crate::graph::{build_graph, compute_depth_levels, validate_graph};
+use crate::state::compute_node_hashes;
+use crate::types::{ChunkConfig, ChunkKind, NodeState};
+use chrono::Utc;
+
+Helper:
+- `fn make_chunk(id: &str, kind: ChunkKind, deps: &[&str], template: &str) -> Chunk` — template as parameter, no target, default config
+- `fn literal(id: &str, deps: &[&str], template: &str) -> Chunk` — Literal kind
+
+Template resolution tests:
+- `test_resolve_template_no_references`: "hello world" -> "hello world" (empty store OK since no refs)
+- `test_resolve_template_single_reference`: store has "schema" with output "CREATE TABLE users (id INT);". Template string is `"Use this: \x7b\x7bchunk:schema\x7d\x7d"` — but write it as a normal Rust string containing the literal text: Use this: followed by two open braces, chunk:schema, two close braces. Assert result is "Use this: CREATE TABLE users (id INT);"
+- `test_resolve_template_multiple_references`: store has "a"="AAA" and "b"="BBB". Template contains refs to both a and b with surrounding text. Assert correct substitution.
+- `test_resolve_template_repeated_reference`: Template references "x" twice, x="XYZ". Both occurrences replaced.
+- `test_resolve_template_missing_reference`: Template references "nonexistent" (empty store) -> StoreError
+
+For ALL test strings that need the template reference pattern, write the Rust string literal containing the actual characters: two open curly braces, then "chunk:" then the ID, then two close curly braces. In Rust source code, curly braces in regular string literals (not format strings) are just literal characters.
+
+Sanitization tests:
+- `test_sanitize_no_fences`: `"fn main() { println!(\"hello\"); }"` -> unchanged
+- `test_sanitize_with_language_fence`: Input is a string with: line 1 = three backticks + "rust", line 2-3 = code, line 4 = three backticks. Output strips fence lines.
+- `test_sanitize_with_bare_fence`: Three backticks, content lines, three backticks -> strips
+- `test_sanitize_preserves_inner_fences`: Outer fences stripped, inner three-backtick-rust block preserved
+- `test_sanitize_trims_whitespace`: Whitespace-padded fenced content
+- `test_sanitize_non_matching_fences`: Opening fence but no closing -> no stripping
+- `test_sanitize_single_line`: "just a single line" -> unchanged
+- `test_sanitize_empty`: "" -> "", "   " -> ""
+
+Execution tests (all `#[tokio::test]`, literal-only, no LLM):
+- `test_execute_build_single_literal`: one literal with template "hello world", verify output_content
+- `test_execute_build_literal_chain_with_templates`: a has template "BASE" (no deps). b depends on ["a"] and has template that is the string "prefix-" then the template-ref to a then "-suffix". After execution: a output = "BASE", b output = "prefix-BASE-suffix".
+- `test_execute_build_diamond_literal`: a="ROOT" (no deps). b depends on ["a"], template "B(" + ref(a) + ")". c depends on ["a"], template "C(" + ref(a) + ")". d depends on ["b","c"], template "D(" + ref(b) + "," + ref(c) + ")". Verify: a="ROOT", b="B(ROOT)", c="C(ROOT)", d="D(B(ROOT),C(ROOT))"
+- `test_execute_build_skips_clean_nodes`: a cached in store as "CACHED_A" (not dirty). b dirty, depends on a, template "B(" + ref(a) + ")". After execution: a still "CACHED_A", b="B(CACHED_A)"
+- `test_execute_build_stores_correct_hashes`: Single literal, verify stored input_hash == computed hash
+- `test_execute_build_empty_graph`: Empty chunks vec, returns empty store
+
+For test ProjectConfig: all String fields empty, PathBuf::new() for paths, 0.0 for temperature.
+
+Context about the types and errors available:
+{{chunk:executor_deps}}
+
+Output ONLY the raw Rust source code. No markdown fences, no explanation.
+```

@@ -1,0 +1,114 @@
+# Project Scaffolding
+
+These are the project configuration files for Complix: `Cargo.toml`, `flake.nix`, and `flake.lock`.
+They are literal chunks because they are hand-authored configuration, not generated code.
+
+## Cargo.toml
+
+```cplx id=cargo_toml kind=literal target=Cargo.toml
+[package]
+name = "complix"
+version = "0.1.0"
+edition = "2021"
+description = "A deterministic build system and compiler for LLM-assisted software development"
+
+[[bin]]
+name = "complix"
+path = "src/main.rs"
+
+[dependencies]
+# CLI
+clap = { version = "4.4", features = ["derive"] }
+
+# Markdown parsing
+pulldown-cmark = "0.13"
+
+# Graph data structures
+petgraph = "0.8"
+
+# Async runtime & HTTP
+tokio = { version = "1.35", features = ["full"] }
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+
+# Pattern matching
+regex = "1.10"
+
+# Hashing
+sha2 = "0.10"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Error handling
+anyhow = "1.0"
+thiserror = "2"
+
+# Environment
+dotenvy = "0.15"
+
+# Filesystem
+walkdir = "2"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+
+# Time
+chrono = { version = "0.4", features = ["serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+```
+
+## flake.nix
+
+```cplx id=flake_nix kind=literal target=flake.nix
+{
+  description = "Complix - deterministic build system for LLM-assisted development";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-25.11";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    flake-utils.url = "github:numtide/flake-utils";
+  };
+
+  outputs = { self, nixpkgs, rust-overlay, flake-utils }:
+    flake-utils.lib.eachDefaultSystem (system:
+      let
+        overlays = [ (import rust-overlay) ];
+        pkgs = import nixpkgs {
+          inherit system overlays;
+        };
+        rustToolchain = pkgs.rust-bin.stable.latest.default.override {
+          extensions = [ "rust-src" "rust-analyzer" "clippy" "rustfmt" ];
+        };
+      in
+      {
+        devShells.default = pkgs.mkShell {
+          buildInputs = [
+            rustToolchain
+            pkgs.pkg-config
+            pkgs.openssl
+          ];
+
+          env = {
+            RUST_BACKTRACE = "1";
+          };
+        };
+
+        packages.default = pkgs.rustPlatform.buildRustPackage {
+          pname = "complix";
+          version = "0.1.0";
+          src = ./.;
+          cargoLock.lockFile = ./Cargo.lock;
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [ pkgs.openssl ];
+        };
+      }
+    );
+}
+```

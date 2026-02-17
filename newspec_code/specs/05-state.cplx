@@ -1,0 +1,126 @@
+# State Engine (`state.rs`)
+
+SHA-256 hashing, dirty node detection, and store persistence for incremental builds.
+
+## State Dependencies Context
+
+```cplx id=state_deps kind=literal
+The state module imports and uses these types from sibling modules:
+
+From `crate::errors::ComplixError`:
+- `StoreError { message: String }` — cache read/write failure
+
+From `crate::types`:
+- `BuildStore` — has `nodes: HashMap<String, NodeState>`, methods: `new()`, `get(id) -> Option<&NodeState>`, `set(id, state)`
+- `Chunk { id: String, kind: ChunkKind, target: Option<PathBuf>, raw_template: String, config: ChunkConfig, dependencies: Vec<String> }`
+- `ChunkKind` enum: `Literal`, `Prompt` — supports `==` comparison (derives PartialEq, Eq)
+- `NodeState { input_hash: String, output_content: String, last_updated: DateTime<Utc> }`
+
+External crates used:
+- `petgraph::graph::{DiGraph, NodeIndex}` and `petgraph::Direction`
+- `sha2::{Digest, Sha256}` for SHA-256 hashing
+- `std::collections::{HashMap, HashSet}`
+- `std::path::Path`
+- `serde_json` for store serialization/deserialization
+- `tracing` for debug/warn logging
+```
+
+## State Implementation
+
+```cplx id=state_rs kind=prompt target=src/state.rs
+Write the complete Rust source file `state.rs` for the Complix build system. This module handles SHA-256 hashing, dirty node detection, and store persistence.
+
+Use EXACTLY these imports at the top:
+```rust
+use crate::errors::ComplixError;
+use crate::types::{BuildStore, Chunk, ChunkKind};
+use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::Direction;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+```
+
+The module needs these components in order:
+
+### 1. `pub fn compute_node_hashes(graph: &DiGraph<Chunk, ()>, topo_order: &[NodeIndex]) -> HashMap<String, String>`
+Merkle-tree hash computation:
+- Maintains `hashes: HashMap<String, String>`
+- For each node in topo_order:
+  - Create `Sha256::new()` hasher
+  - Feed `chunk.raw_template.as_bytes()`
+  - If `chunk.kind == ChunkKind::Prompt`: feed `b"|model:"` + model string (unwrap_or "") + `b"|temp:"` + temperature string (map to_string or empty)
+  - Collect Incoming neighbor hashes from `hashes` map (expect/panic if missing), sort them
+  - For each sorted dep_hash: feed `b"|dep:"` + hash bytes
+  - Finalize: `format!("{:x}", hasher.finalize())`
+  - Insert into hashes map
+- Return hashes
+
+### 2. `pub fn find_dirty_nodes(graph, topo_order, current_hashes, store: &BuildStore, force: bool) -> HashSet<NodeIndex>`
+- If `force`: return all topo_order nodes as a set
+- Maintain `dirty: HashSet<NodeIndex>`
+- For each node in topo_order:
+  - Check if any Incoming predecessor is in `dirty` set — if so, insert this node and continue (cascade)
+  - Get `current_hashes[chunk_id]` (expect/panic)
+  - Compare with `store.get(chunk_id)`: if None or hash mismatch -> dirty
+  - Insert into dirty if dirty
+- Return dirty set
+
+### 3. `impl BuildStore` block with load/save methods
+
+`pub fn load(cache_dir: &Path) -> Result<BuildStore, ComplixError>`:
+- Path: `cache_dir.join("store.json")`
+- If file doesn't exist: `tracing::debug!` message, return `BuildStore::new()`
+- Read to string, map io errors to `StoreError`
+- `serde_json::from_str`: on Ok -> `tracing::debug!` with entry count, return store. On Err -> `tracing::warn!` about corruption, return `BuildStore::new()`
+
+`pub fn save(&self, cache_dir: &Path) -> Result<(), ComplixError>`:
+- `create_dir_all(cache_dir)` mapped to `StoreError`
+- `serde_json::to_string_pretty(self)` mapped to `StoreError`
+- Write to `cache_dir.join("store.json")` mapped to `StoreError`
+- `tracing::debug!` with entry count
+
+### 4. Tests module (`#[cfg(test)] mod tests`)
+Include these imports:
+```rust
+use super::*;
+use crate::graph::{build_graph, validate_graph};
+use crate::types::{ChunkConfig, ChunkKind, NodeState};
+use chrono::Utc;
+```
+
+Helpers:
+- `make_chunk(id, kind, deps)` — raw_template = `format!("content of {id}")`, default config, no target
+- `literal(id, deps)` — Literal kind
+- `prompt(id, deps, model: Option<&str>, temp: Option<f32>)` — Prompt kind with config overrides
+- `build_and_hash(chunks)` — builds graph, validates, computes hashes, returns (graph, id_map, topo, hashes)
+
+Hash tests:
+- `test_hash_determinism`: same input twice -> same hash
+- `test_hash_changes_with_content`: different raw_template -> different hash
+- `test_hash_propagates_downstream`: change a's content -> b's hash also changes (Merkle)
+- `test_prompt_hash_includes_model_config`: same template, different model -> different hash
+- `test_prompt_hash_includes_temperature`: same template/model, different temp -> different hash
+- `test_literal_hash_excludes_model_config`: literal with model set should have same hash as without (literal path doesn't hash model config)
+- `test_hash_diamond_graph`: 4-node diamond, all hashes are 64-char hex
+
+Dirty detection tests:
+- `test_dirty_all_on_first_build`: empty store -> all nodes dirty
+- `test_dirty_none_when_cached`: store has matching hashes -> nothing dirty
+- `test_dirty_cascade_from_parent`: a has stale hash, b has current hash -> both dirty (cascade)
+- `test_dirty_force_mode`: perfect cache + force=true -> everything dirty
+- `test_dirty_partial_cache`: a cached, b/c not -> b and c dirty, a clean
+
+Store persistence tests:
+- `test_store_save_and_load`: roundtrip with 2 entries, verify all fields
+- `test_store_load_nonexistent`: missing file -> empty store
+- `test_store_load_corrupted`: invalid JSON -> empty store (not error)
+- `test_store_creates_cache_dir`: save to nested non-existent path, verify file created
+- `test_store_roundtrip_preserves_timestamps`: compare timestamp_millis after roundtrip
+- `test_store_overwrite_on_save`: save v1, save v2, load -> only v2 data
+
+Context about the types and errors available:
+{{chunk:state_deps}}
+
+Output ONLY the raw Rust source code. No markdown fences, no explanation.
+```

@@ -1,0 +1,119 @@
+# CLI Driver (`main.rs`)
+
+Entry point, CLI argument parsing with clap, and build/clean command orchestration.
+
+## Main Dependencies Context
+
+```cplx id=main_deps kind=literal
+The main.rs module is the CLI driver that wires all other modules together.
+
+Module declarations (all `pub mod`):
+- errors, executor, graph, parser, state, types, writer
+
+Imports used:
+- `crate::types::ProjectConfig` (fields: api_key, api_base, default_model, default_temperature, specs_dir, out_dir, cache_dir)
+- `crate::types::BuildStore` (methods: new(), load(cache_dir), save(cache_dir))
+- `crate::parser::parse_all_specs(specs_dir) -> Result<Vec<Chunk>, ComplixError>`
+- `crate::graph::build_graph(chunks) -> Result<(DiGraph<Chunk,()>, HashMap<String,NodeIndex>), ComplixError>`
+- `crate::graph::validate_graph(graph) -> Result<Vec<NodeIndex>, ComplixError>`
+- `crate::graph::compute_depth_levels(graph, topo_order) -> Vec<Vec<NodeIndex>>`
+- `crate::state::compute_node_hashes(graph, topo_order) -> HashMap<String, String>`
+- `crate::state::find_dirty_nodes(graph, topo_order, current_hashes, store, force) -> HashSet<NodeIndex>`
+- `crate::executor::execute_build(graph, depth_levels, dirty_nodes, store, current_hashes, project_config) -> Result<BuildStore, ComplixError>` (async)
+- `crate::writer::write_outputs(graph, store, out_dir) -> Result<HashSet<PathBuf>, ComplixError>`
+- `crate::writer::clean_stale_files(out_dir, written_files) -> Result<(), ComplixError>`
+- `crate::writer::clean(out_dir, cache_dir, all) -> Result<(), ComplixError>`
+
+External crates:
+- `clap::{Parser, Subcommand}` with derive macros
+- `dotenvy::dotenv().ok()` for .env loading
+- `tracing_subscriber::EnvFilter` with "COMPLIX_LOG" env var (default: "info")
+- `tracing_subscriber::fmt()` with `.with_env_filter(env_filter).with_target(false).init()`
+- `anyhow::Result` and `anyhow::bail!` for error handling
+- `std::time::Instant` for build timing
+- `std::path::PathBuf`
+```
+
+## Main Implementation
+
+```cplx id=main_rs kind=prompt target=src/main.rs
+Write the complete Rust source file `main.rs` for the Complix build system CLI driver. This is the entry point that handles argument parsing and orchestrates the build pipeline.
+
+Use EXACTLY these module declarations and imports at the top:
+```rust
+pub mod errors;
+pub mod executor;
+pub mod graph;
+pub mod parser;
+pub mod state;
+pub mod types;
+pub mod writer;
+
+use crate::types::ProjectConfig;
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+use std::time::Instant;
+```
+
+The file needs these components in order:
+
+### 1. CLI structs with clap derive
+
+`Cli` struct (derives `Parser, Debug`):
+- `#[command(name = "complix", version, about)]`
+- Doc comment: "Complix: a deterministic build system for LLM-assisted software development."
+- Field: `command: Commands` with `#[command(subcommand)]`
+
+`Commands` enum (derives `Subcommand, Debug`):
+- `Build(BuildArgs)` with doc "Compile .cplx specs into source code files."
+- `Clean(CleanArgs)` with doc "Remove generated output and build cache."
+
+`BuildArgs` struct (derives `clap::Args, Debug`):
+- `--model` (long, default_value = "gpt-4o"): String, doc "Default LLM model name (e.g., \"gpt-4o\")."
+- `--temp` (long, default_value_t = 0.2): f32, doc "Default temperature for LLM calls (0.0-2.0)."
+- `--specs-dir` (long, default_value = "specs"): PathBuf, doc "Specs input directory."
+- `--out-dir` (long, default_value = "out"): PathBuf, doc "Output directory."
+- `--api-base` (long): Option<String>, doc "LLM API base URL override."
+- `--force` (long): bool, doc "Ignore cache, rebuild everything."
+
+`CleanArgs` struct (derives `clap::Args, Debug`):
+- `--all` (long): bool, doc "Wipe entire .complix/ directory and out/ (not just store.json)."
+- `--out-dir` (long, default_value = "out"): PathBuf, doc "Output directory."
+
+### 2. `#[tokio::main] async fn main()`
+- `dotenvy::dotenv().ok()`
+- Create EnvFilter: `tracing_subscriber::EnvFilter::try_from_env("COMPLIX_LOG").unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"))`
+- Init subscriber: `tracing_subscriber::fmt().with_env_filter(env_filter).with_target(false).init()`
+- Parse CLI: `Cli::parse()`
+- Match command: Build -> `handle_build(args).await`, Clean -> `handle_clean(args)` (sync, not async)
+- On error: `tracing::error!("{e}")` and `std::process::exit(1)`
+
+### 3. `async fn handle_build(args: BuildArgs) -> anyhow::Result<()>`
+15-step pipeline:
+1. `Instant::now()` for timing
+2. Build ProjectConfig: api_key from `COMPLIX_API_KEY` env (unwrap_or_default), api_base from args.api_base OR `COMPLIX_API_BASE` env OR "http://localhost:4000", cache_dir = ".complix"
+3. Validate specs_dir exists: `anyhow::bail!` if not
+4. Create out_dir and cache_dir with `create_dir_all`
+5. `parser::parse_all_specs(&args.specs_dir)` with info logging
+6. If chunks empty: warn and return Ok
+7. `graph::build_graph(chunks)` with info logging
+8. `graph::validate_graph(&graph)` -> topo_order
+9. `graph::compute_depth_levels(&graph, &topo_order)`
+10. Load store: if force -> `BuildStore::new()` with info log, else `BuildStore::load(&cache_dir)`
+11. `state::compute_node_hashes(&graph, &topo_order)`
+12. `state::find_dirty_nodes(...)` -> log summary: "{num_chunks} chunks parsed, {num_dirty} dirty, {num_cached} cached"
+13. `executor::execute_build(...)` await
+14. `writer::write_outputs(...)` and `writer::clean_stale_files(...)`
+15. `store.save(&cache_dir)` and log: "build complete. {} files written in {:.2}s"
+
+### 4. `fn handle_clean(args: CleanArgs) -> anyhow::Result<()>`
+- cache_dir = ".complix"
+- `tracing::info!("cleaning build artifacts...")`
+- `writer::clean(&args.out_dir, &cache_dir, args.all)?`
+- `tracing::info!("clean complete")`
+
+Context about the module interfaces:
+{{chunk:main_deps}}
+
+Output ONLY the raw Rust source code. No markdown fences, no explanation.
+```

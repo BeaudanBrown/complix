@@ -1,0 +1,103 @@
+# Writer Module (`writer.rs`)
+
+Output file materialization, stale file cleanup, and clean command logic.
+
+## Writer Dependencies Context
+
+```cplx id=writer_deps kind=literal
+The writer module imports and uses these types from sibling modules:
+
+From `crate::errors::ComplixError`:
+- `StoreError { message: String }` — targeted chunk has no output in store
+- `IoError(#[from] std::io::Error)` — filesystem errors
+
+From `crate::types`:
+- `BuildStore` — has `get(id) -> Option<&NodeState>` method
+- `Chunk { id: String, kind: ChunkKind, target: Option<PathBuf>, ... }`
+- `NodeState { input_hash: String, output_content: String, last_updated: DateTime<Utc> }`
+
+External crates used:
+- `petgraph::graph::DiGraph` for iterating graph node_indices
+- `walkdir::WalkDir` for recursive directory traversal during cleanup
+- `tracing` for info/debug logging
+- `std::collections::HashSet` and `std::path::{Path, PathBuf}`
+- `std::fs` for create_dir_all, write, remove_file, remove_dir, remove_dir_all, read_dir
+```
+
+## Writer Implementation
+
+```cplx id=writer_rs kind=prompt target=src/writer.rs
+Write the complete Rust source file `writer.rs` for the Complix build system. This module handles output file materialization, stale file cleanup, and clean command logic.
+
+Use EXACTLY these imports at the top:
+```rust
+use crate::errors::ComplixError;
+use crate::types::{BuildStore, Chunk};
+use petgraph::graph::DiGraph;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
+```
+
+The module needs these components in order:
+
+### 1. `pub fn write_outputs(graph: &DiGraph<Chunk, ()>, store: &BuildStore, out_dir: &Path) -> Result<HashSet<PathBuf>, ComplixError>`
+- Create `out_dir` with `create_dir_all`
+- Iterate `graph.node_indices()`, for each chunk with `Some(ref target)`:
+  - Full path: `out_dir.join(target)`
+  - Get `store.get(&chunk.id)`, return `StoreError` if None (message: "chunk '{}' has target '{}' but no output in the store")
+  - Create parent directories with `create_dir_all`
+  - Write `node_state.output_content` to the file
+  - `tracing::info!("writing {}", full_path.display())`
+  - Add to `written_files` HashSet
+- Return written_files set
+
+### 2. `pub fn clean_stale_files(out_dir: &Path, written_files: &HashSet<PathBuf>) -> Result<(), ComplixError>`
+- If `out_dir` doesn't exist, return Ok (no-op)
+- Phase 1: Walk `out_dir` with `WalkDir`, collect all files NOT in written_files as stale. Map walkdir errors to `ComplixError::IoError(e.into())`. Delete each stale file with `remove_file`, log with `tracing::info!`
+- Phase 2: Walk `out_dir` again, collect all subdirectories (not out_dir itself). Sort by path length descending (deepest first). For each: check if empty via `read_dir` + `next().is_none()`, if empty: `tracing::debug!` and `remove_dir`
+
+### 3. `pub fn clean(out_dir: &Path, cache_dir: &Path, all: bool) -> Result<(), ComplixError>`
+- If `out_dir.exists()`: `tracing::info!`, `remove_dir_all(out_dir)`
+- If `all`: if `cache_dir.exists()`: `tracing::info!`, `remove_dir_all(cache_dir)`
+- Else: `let store_path = cache_dir.join("store.json")`, if exists: `tracing::info!`, `remove_file(store_path)`
+- Return Ok(())
+
+### 4. Tests module (`#[cfg(test)] mod tests`)
+Include these imports:
+```rust
+use super::*;
+use crate::graph::build_graph;
+use crate::types::{BuildStore, Chunk, ChunkConfig, ChunkKind, NodeState};
+use chrono::Utc;
+use std::fs;
+```
+
+Helpers:
+- `literal(id, deps: &[&str], template, target: Option<&str>) -> Chunk` — Literal kind, optional PathBuf target
+- `store_with(entries: &[(&str, &str, &str)]) -> BuildStore` — creates store from (id, hash, content) tuples
+
+write_outputs tests:
+- `test_write_outputs_single_file`: one chunk with target="main.txt", verify file content
+- `test_write_outputs_nested_target`: target="src/models/user.rs", verify nested dirs created and content
+- `test_write_outputs_multiple_files`: two chunks with targets, verify both written
+- `test_write_outputs_skips_no_target`: chunk without target not written, chunk with target is
+- `test_write_outputs_missing_store_entry`: targeted chunk with empty store -> StoreError
+
+clean_stale_files tests:
+- `test_clean_stale_files_removes_unlisted`: keep.txt in written_files stays, stale.txt removed
+- `test_clean_stale_files_removes_empty_dirs`: file in subdir deleted, empty subdir also removed
+- `test_clean_stale_files_preserves_nonempty_dirs`: subdir has keep.txt (in written) and stale.txt (not), dir preserved
+- `test_clean_stale_files_nonexistent_dir`: nonexistent out_dir -> no error
+- `test_clean_stale_files_deeply_nested`: a/b/c/file.txt deleted, all empty parent dirs removed
+
+clean command tests:
+- `test_clean_removes_out_dir_and_store`: creates out/file.txt and .complix/store.json + other.json; clean(false) removes out dir and store.json but keeps other.json
+- `test_clean_all_removes_everything`: same setup; clean(true) removes both out and entire .complix
+- `test_clean_nonexistent_dirs`: nonexistent paths -> no error
+
+Context about the types and errors available:
+{{chunk:writer_deps}}
+
+Output ONLY the raw Rust source code. No markdown fences, no explanation.
+```
